@@ -95,7 +95,9 @@ def proxy_file(proxies_root: str, unit_name: str,
     None for a unit name that cannot be a file name (a separator in it): the
     url and the file would not meet."""
     name = str(unit_name or "")
-    if not name or "/" in name or "\\" in name or name in (".", ".."):
+    #: MICRO-PX11 · the names are cleaned at load and at save (a separator →
+    #: «_»): one still holding one was not loaded here — no file for it
+    if not name or name in (".", "..") or any(c in name for c in '/\\:*?"<>|'):
         return None
     folder = _code_folder(code)
     if folder:
@@ -282,6 +284,153 @@ def trimmed_names(names: Iterable[str]) -> List[tuple]:
         if clean != name and clean and clean not in taken:
             out.append((name, clean))
             taken.add(clean)
+    return out
+
+
+# ── MICRO-PX11 · the names that become files ─────────────────────────────────
+
+#: the characters a file name cannot hold; a unit's name becomes a file
+#: (``proxies/<code>/<unit>.glb``): each becomes ``_`` (E.D., 4 Dec 2026 —
+#: what EMStudio and dtcstamp already did). ``=`` and ``+`` stay. The same
+#: rule as s3Dgraphy's ``names`` and EMStudio's ``proxy-association.ts``.
+FILE_SEPARATORS = '/\\:*?"<>|'
+
+
+def file_safe(name: str) -> str:
+    """``30395/30389`` → ``30395_30389`` (a non-string unchanged)."""
+    if not isinstance(name, str):
+        return name
+    return "".join("_" if c in FILE_SEPARATORS else c for c in name)
+
+
+def clean_name(name: str) -> str:
+    """The name a unit must have: no space at its ends, no separator."""
+    return file_safe(name.strip()) if isinstance(name, str) else name
+
+
+def only_cleaned(a: str, b: str) -> bool:
+    """``a`` and ``b`` differ only by the cleaning of a name: «a cleaned name
+    is not a revision» (E.D., 4 Dec 2026)."""
+    return isinstance(a, str) and isinstance(b, str) and clean_name(a) == clean_name(b)
+
+
+def unit_renames(names: Iterable[str]) -> Dict[str, Any]:
+    """The plan for a list of unit names (s3Dgraphy's ``names.trim_unit_names``
+    without a graph): → ``{"rename": [(old, new)], "merge": [(typo, twin)],
+    "kept": [(old, clash)]}``. First the spaces at the ends — trimmed, or the
+    name goes into its twin without them («the space at the end is always the
+    error») —, then the separators, unless the cleaned name is taken."""
+    names = [n for n in names if isinstance(n, str)]
+    now = {n: n for n in names}                 # original → current
+    taken = set(names)
+    out: Dict[str, Any] = {"rename": [], "merge": [], "kept": []}
+    gone = set()
+    for n in names:
+        clean = n.strip()
+        if clean == n or not clean:
+            continue
+        if clean in taken and now.get(clean) == clean:
+            out["merge"].append((n, clean))
+            gone.add(n)
+            continue
+        if clean in taken:
+            continue
+        taken.discard(n)
+        taken.add(clean)
+        now[n] = clean
+    for n in names:
+        if n in gone:
+            continue
+        cur = now[n]
+        clean = file_safe(cur)
+        if clean == cur or not clean.strip("_"):
+            continue
+        if clean in taken:
+            out["kept"].append((n, clean))
+            continue
+        taken.discard(cur)
+        taken.add(clean)
+        now[n] = clean
+    out["rename"] = [(n, now[n]) for n in names if n not in gone and now[n] != n]
+    return out
+
+
+def glb_same_but_names(old: bytes, new: bytes) -> bool:
+    """MICRO-PX11 · the two glb are the same file but for the cleaning of the
+    names they carry (a node «BSL.409029 » now «BSL.409029»): the binary
+    chunk byte for byte, the JSON equal once every ``name`` is cleaned. Such
+    a glb is OVERWRITTEN, not revised (E.D., 4 Dec 2026, «un nome ripulito
+    non è una revisione»)."""
+    import json
+    import struct
+
+    def parts(data):
+        if len(data) < 20 or data[:4] != b"glTF" or data[16:20] != b"JSON":
+            return None
+        n = struct.unpack_from("<I", data, 12)[0]
+        return json.loads(data[20:20 + n].decode("utf-8")), data[20 + n:]
+
+    def cleaned(x):
+        if isinstance(x, dict):
+            return {k: (clean_name(v) if k == "name" else cleaned(v)) for k, v in x.items()}
+        if isinstance(x, list):
+            return [cleaned(v) for v in x]
+        return x
+
+    try:
+        a, b = parts(old), parts(new)
+    except (ValueError, UnicodeDecodeError):
+        return False
+    if a is None or b is None or a[1] != b[1] or a[0] == b[0]:
+        return False
+    return cleaned(a[0]) == cleaned(b[0])
+
+
+def proxy_objects_cleaned(object_names: Iterable[str], unit_names: Iterable[str],
+                          code: Optional[str] = None) -> Dict[str, List[tuple]]:
+    """MICRO-PX10 + PX11 · what happens to the objects' names: → ``{"rename":
+    [(old, new)], "remove": [(typo, twin)], "kept": [(old, why)]}``.
+
+    - a space at an end goes; when the name without it is another object's,
+      that one is the proxy and the spaced object leaves the scene
+      (``BSL.409029 `` beside ``BSL.409029``: E.D., «vince il nome senza
+      spazio»);
+    - a separator becomes ``_`` only for an object that is, so cleaned, the
+      proxy of a unit (``<code>.<unit>`` or ``<prefix>.<unit>``): the object
+      follows its unit (``BSL.30395/30389`` → ``BSL.30395_30389``); any other
+      object of the scene keeps its name (an FBX's ``Body|Mesh``)."""
+    names = list(object_names)
+    units = [u for u in unit_names if u]
+    taken = set(names)
+    out: Dict[str, List[tuple]] = {"rename": [], "remove": [], "kept": []}
+    for n in names:
+        clean = n.strip()
+        if clean == n or not clean:
+            continue
+        if clean in taken:
+            out["remove"].append((n, clean))
+            continue
+        taken.discard(n)
+        taken.add(clean)
+        out["rename"].append((n, clean))
+    current = dict(out["rename"])
+    removed = {t for t, _ in out["remove"]}
+    for n in names:
+        if n in removed:
+            continue
+        cur = current.get(n, n)
+        clean = file_safe(cur)
+        if clean == cur:
+            continue
+        if not unit_for_object(clean, units, code):
+            continue
+        if clean in taken:
+            out["kept"].append((n, f"{clean!r} is another object's"))
+            continue
+        taken.discard(cur)
+        taken.add(clean)
+        current[n] = clean
+    out["rename"] = [(n, current[n]) for n in names if n in current and current[n] != n]
     return out
 
 
@@ -629,11 +778,16 @@ def export_proxy_glb(context, obj, path: str) -> None:  # pragma: no cover — b
 def register_proxy_file(graph, unit_id: str, unit_name: str, path: str,
                         *, migrate: bool = True, digest: Optional[str] = None,
                         size: Optional[int] = None,
-                        code: Optional[str] = "") -> Dict[str, Any]:  # pragma: no cover — s3dgraphy
+                        code: Optional[str] = "",
+                        overwrite: bool = False) -> Dict[str, Any]:  # pragma: no cover — s3dgraphy
     """The unit's proxy resource names these bytes: url ``proxies/<unit>.glb``
     and their checksum. A resource with no bytes yet takes them; the same
     bytes change nothing; other bytes make a REVISION (``replace_file``), the
-    way a resource changes in this ecosystem. → ``{resource_id, state}``."""
+    way a resource changes in this ecosystem. → ``{resource_id, state}``.
+
+    MICRO-PX11 · ``overwrite``: the new bytes differ from the old only by a
+    cleaned name (:func:`glb_same_but_names`) — the resource takes them in
+    place, no revision (state ``renamed``)."""
     from s3dgraphy import api
     from s3dgraphy.room_import.node import sha256_of_file
     from ..proxy_chain import ensure_unit_proxy, migrate_old_proxies, proxy_url
@@ -666,7 +820,7 @@ def register_proxy_file(graph, unit_id: str, unit_name: str, path: str,
                 node.url = url
             return {"resource_id": rid, "state": "moved"}
         return {"resource_id": rid, "state": "unchanged"}
-    if not old:
+    if not old or overwrite:
         data.update(url=url, checksum=digest, media_type="model/gltf-binary")
         if hasattr(node, "url"):
             node.url = url
@@ -674,7 +828,7 @@ def register_proxy_file(graph, unit_id: str, unit_name: str, path: str,
             node.set_measures(size_bytes=size)
         except Exception:  # noqa: BLE001
             data["size_bytes"] = size
-        return {"resource_id": rid, "state": "registered"}
+        return {"resource_id": rid, "state": "renamed" if old else "registered"}
     out = api.replace_file(graph, rid, None, checksum=digest, url=url,
                            size_bytes=size, media_type="model/gltf-binary")
     return {"resource_id": out.get("new_resource_id") or rid, "state": "revised"}
@@ -740,7 +894,7 @@ class ProxyBatch:  # pragma: no cover — bpy
         #: the export scene below makes the file «changed»
         self.blend_saved = bool(bpy.data.filepath) and not bpy.data.is_dirty
         self.started = None
-        self.out = {"written": [], "revised": [], "unchanged": [], "skipped": [],
+        self.out = {"written": [], "revised": [], "renamed": [], "unchanged": [], "skipped": [],
                     "moved": [], "code": self.code or "",
                     "stamped": 0, "failed": [], "folder": where["proxies"],
                     "stamp_note": "", "files": [], "stopped": False,
@@ -826,7 +980,8 @@ class ProxyBatch:  # pragma: no cover — bpy
         out = self.out
         path = proxy_file(self.where["proxies"], unit, self.code)
         if path is None:
-            out["failed"].append(f"{unit}: not a file name")
+            out["failed"].append(f"{unit}: not a file name (a separator: load or save "
+                                 f"the graph and it becomes «_»)")
             return
         #: MICRO-PX10 · a glb still in the flat proxies/ (written before the
         #: folders by code: the Basilica's ~1,820) moves under its code the
@@ -844,12 +999,24 @@ class ProxyBatch:  # pragma: no cover — bpy
             data = self.export_bytes(context, obj)
             digest = sha256_of_bytes(data)
             same = same_bytes_on_disk(path, data)
+            #: MICRO-PX11 · «a cleaned name is not a revision» (E.D., 4 Dec
+            #: 2026): bytes that differ from the file's only by a name cleaned
+            #: (the node «BSL.409029 » now «BSL.409029») OVERWRITE it — no
+            #: revision in the graph, no previous stamp kept, the stamp written
+            #: again
+            renamed = False
+            if not same and os.path.isfile(path):
+                with open(path, "rb") as fh:
+                    renamed = glb_same_but_names(fh.read(), data)
+            if renamed:
+                _drop_stamp(path)
             if not same:
                 os.makedirs(os.path.dirname(path), exist_ok=True)
                 with open(path, "wb") as fh:
                     fh.write(data)
             reg = register_proxy_file(self.graph, unit_id, unit, path, migrate=False,
-                                      digest=digest, size=len(data), code=self.code)
+                                      digest=digest, size=len(data), code=self.code,
+                                      overwrite=renamed)
         except Exception as exc:  # noqa: BLE001 — said per proxy
             out["failed"].append(f"{unit}: {exc}")
             return
@@ -859,6 +1026,8 @@ class ProxyBatch:  # pragma: no cover — bpy
                              "checksum": digest, "size_bytes": len(data)})
         if reg["state"] == "revised":
             out["revised"].append(unit)
+        elif reg["state"] == "renamed" or renamed:
+            out["renamed"].append(unit)
         elif reg["state"] in ("unchanged", "moved"):
             out["unchanged"].append(unit)
         if same and _stamp_says(path, digest):
@@ -936,6 +1105,23 @@ class ProxyBatch:  # pragma: no cover — bpy
             self._scene = None
         shutil.rmtree(self._tmp, ignore_errors=True)
         return self.out
+
+
+def _drop_stamp(path: str) -> None:  # pragma: no cover — dtcstamp
+    """MICRO-PX11 · the stamp beside ``path`` removed: the glb is overwritten
+    for a cleaned name, and its stamp is written again — not kept as a
+    previous one (``.prev-…``, which a revision keeps)."""
+    try:
+        from .. import birth_stamp as BS
+        target = BS.stamp_path_for(path)
+    except Exception:  # noqa: BLE001
+        target = path + ".stamp.json"
+    for t in {target, path + ".stamp.json"}:
+        try:
+            if os.path.isfile(t):
+                os.remove(t)
+        except OSError:
+            pass
 
 
 def _stamp_says(path: str, digest: str) -> bool:  # pragma: no cover — dtcstamp
@@ -1024,67 +1210,160 @@ def rewrite_proxy_urls(graph, mapping: Dict[str, str]) -> int:  # pragma: no cov
     return n_done
 
 
-def trim_object_names(objects) -> List[tuple]:  # pragma: no cover — bpy
-    """MICRO-PX10 · the objects whose names end (or begin) with a space are
-    renamed without it — a typo (43 ``BSL.xxx `` of the Basilica). A name
-    another object already has is left as it is. → ``[(old, new)]``."""
+def trim_object_names(objects, unit_names: Iterable[str] = (),
+                      code: Optional[str] = None) -> List[tuple]:  # pragma: no cover — bpy
+    """MICRO-PX10 + PX11 · the objects' names cleaned
+    (:func:`proxy_objects_cleaned`): a space at an end goes (43 ``BSL.xxx ``
+    of the Basilica); a spaced object whose name without the space another
+    object has leaves the scene — the one without it is the proxy (removed
+    for good only when the .blend is saved); a proxy's separator becomes
+    ``_`` with its unit's. An object with children is not removed (they
+    would jump): kept and said. → ``[(old, new)]`` of the renamed (a removed
+    one has new ``None``)."""
+    bpy = _bpy()
     by_name = {o.name: o for o in objects}
+    plan = proxy_objects_cleaned(list(by_name), unit_names, code)
     done = []
-    for old, new in trimmed_names(list(by_name)):
+    for typo, twin in plan["remove"]:
+        obj = by_name[typo]
+        if obj.children:
+            print(f"[EM names] {typo!r} kept: {twin!r} is the proxy, but {typo!r} has "
+                  f"{len(obj.children)} child object(s)")
+            continue
+        bpy.data.objects.remove(obj, do_unlink=True)
+        done.append((typo, None))
+        print(f"[EM names] the object {typo!r} left the scene: {twin!r} is the proxy "
+              f"(the space at the end is the error; gone for good when the .blend is saved)")
+    renamed = []
+    for old, new in plan["rename"]:
         obj = by_name[old]
         obj.name = new
         if obj.name == new:
-            done.append((old, new))
+            renamed.append((old, new))
         else:                     # Blender gave another name: put it back
             obj.name = old
-    if done:
-        print(f"[EM names] {len(done)} object name(s) with a space at an end, "
-              f"trimmed: " + ", ".join(repr(o) for o, _n in done[:8])
-              + (" …" if len(done) > 8 else ""))
-    return done
+    for old, why in plan["kept"]:
+        print(f"[EM names] the object {old!r} keeps its name: {why}")
+    if renamed:
+        print(f"[EM names] {len(renamed)} object name(s) cleaned (a space at an end, or a "
+              f"separator a file cannot hold → «_»): "
+              + ", ".join(f"{o!r} → {n!r}" for o, n in renamed[:8])
+              + (" …" if len(renamed) > 8 else ""))
+    return done + renamed
 
 
-def trim_graph_unit_names(graph) -> List[tuple]:  # pragma: no cover — s3dgraphy
-    """MICRO-PX10 · the same for the names of the graph's units (s3Dgraphy's
-    ``names.trim_unit_names`` when the bundled wheel has it, else here)."""
+def _merge_unit(graph, twin, typo) -> Dict[str, int]:  # pragma: no cover — s3dgraphy
+    """The unit ``typo`` goes into its ``twin`` (s3Dgraphy's
+    ``names._merge_into``, for a wheel without it)."""
+    moved = dropped = 0
+    have = {(e.edge_source, e.edge_target, e.edge_type) for e in graph.edges
+            if twin.node_id in (e.edge_source, e.edge_target)}
+    keep = []
+    for e in graph.edges:
+        if typo.node_id not in (e.edge_source, e.edge_target):
+            keep.append(e)
+            continue
+        src = twin.node_id if e.edge_source == typo.node_id else e.edge_source
+        dst = twin.node_id if e.edge_target == typo.node_id else e.edge_target
+        if src == dst or (src, dst, e.edge_type) in have:
+            dropped += 1
+            continue
+        e.edge_source, e.edge_target = src, dst
+        have.add((src, dst, e.edge_type))
+        keep.append(e)
+        moved += 1
+    graph.edges = keep
+    if not getattr(twin, "description", "") and getattr(typo, "description", ""):
+        twin.description = typo.description
+    graph.nodes = [n for n in graph.nodes if n is not typo]
     try:
-        from s3dgraphy.names import trim_unit_names
-        return [(c["old"], c["new"]) for c in trim_unit_names(graph)["trimmed"]]
+        graph.invalidate_indices()
+    except AttributeError:
+        pass
+    return {"moved": moved, "dropped": dropped}
+
+
+def trim_graph_unit_names(graph) -> Dict[str, List[tuple]]:  # pragma: no cover — s3dgraphy
+    """MICRO-PX10 + PX11 · the names of the graph's units cleaned —
+    s3Dgraphy's ``names.trim_unit_names`` when the bundled wheel has the PX11
+    one (``file_safe``), else here with the same rule. → ``{"renamed":
+    [(old, new)], "merged": [(typo id, typo name, twin id)], "kept": [(old,
+    clash)]}``."""
+    try:
+        from s3dgraphy import names as N
+        if hasattr(N, "file_safe"):
+            got = N.trim_unit_names(graph)
+            return {"renamed": [(c["old"], c["new"]) for c in got["trimmed"]],
+                    "merged": [(c["id"], c["old"], c["into"]) for c in got.get("merged", [])],
+                    "kept": [(c["old"], c["clash"]) for c in got["kept"]]}
     except ImportError:
         pass
     try:
         from s3dgraphy.nodes.stratigraphic_node import StratigraphicNode
     except ImportError:
-        return []
-    units = [n for n in graph.nodes if isinstance(n, StratigraphicNode)]
-    done = trimmed_names([n.name for n in units])
-    new_of = dict(done)
+        return {"renamed": [], "merged": [], "kept": []}
+    units = [n for n in graph.nodes if isinstance(n, StratigraphicNode)
+             and isinstance(getattr(n, "name", None), str)]
+    plan = unit_renames([n.name for n in units])
+    by_name: Dict[str, Any] = {}
     for n in units:
-        if n.name in new_of:
+        by_name.setdefault(n.name, n)
+    merged = []
+    for typo_name, twin_name in plan["merge"]:
+        typo, twin = by_name.get(typo_name), by_name.get(twin_name)
+        if typo is None or twin is None or typo is twin:
+            continue
+        got = _merge_unit(graph, twin, typo)
+        merged.append((typo.node_id, typo_name, twin.node_id))
+        print(f"[EM names] the unit {typo_name!r} went into its twin {twin_name!r}: "
+              f"{got['moved']} relation(s) moved, {got['dropped']} already there")
+    new_of = dict(plan["rename"])
+    for n in units:
+        if n.name in new_of and by_name.get(n.name) is n:
             n.name = new_of[n.name]
-    return done
+    return {"renamed": plan["rename"], "merged": merged, "kept": plan["kept"]}
 
 
 def trim_names_here(context, graph, *, when: str) -> Dict[str, int]:  # pragma: no cover — bpy
-    """MICRO-PX10 · at load and at save (``when``): the spaces at the ends of
-    the units' names (the graph and the stratigraphic list) and of the
-    objects' names go, said only in the log. Spaces inside a name stay."""
-    units, objects = [], []
+    """MICRO-PX10 + PX11 · at load and at save (``when``): the units' names
+    (the graph and the stratigraphic list) and the objects' names cleaned —
+    spaces at the ends, separators a file cannot hold → ``_``, a spaced twin
+    merged (a unit) or removed (an object) — said only in the log. Spaces
+    inside a name stay."""
+    units = {"renamed": [], "merged": [], "kept": []}
+    objects = []
     try:
         if graph is not None:
             units = trim_graph_unit_names(graph)
-            new_of = dict(units)
-            for item in getattr(getattr(context.scene.em_tools, "stratigraphy", None), "units", ()):
-                if item.name in new_of:
-                    item.name = new_of[item.name]
-        objects = trim_object_names(_bpy().data.objects)
+            new_of = dict(units["renamed"])
+            gone = {m[0] for m in units["merged"]}
+            lst = getattr(getattr(context.scene.em_tools, "stratigraphy", None), "units", None)
+            if lst is not None:
+                for i in range(len(lst) - 1, -1, -1):
+                    item = lst[i]
+                    if getattr(item, "id_node", None) in gone:
+                        lst.remove(i)
+                    elif item.name in new_of:
+                        item.name = new_of[item.name]
+        unit_names = []
+        if graph is not None:
+            try:
+                from s3dgraphy.nodes.stratigraphic_node import StratigraphicNode
+                unit_names = [n.name for n in graph.nodes if isinstance(n, StratigraphicNode)]
+            except ImportError:
+                pass
+        objects = trim_object_names(list(_bpy().data.objects), unit_names, _code(graph))
     except Exception as exc:  # noqa: BLE001 — never stops a load or a save
-        print(f"[EM names] trimming skipped at {when}: {exc}")
-    if units:
-        print(f"[EM names] at {when}: {len(units)} unit name(s) with a space at an "
-              f"end, trimmed: " + ", ".join(repr(o) for o, _n in units[:8])
-              + (" …" if len(units) > 8 else ""))
-    return {"units": len(units), "objects": len(objects)}
+        print(f"[EM names] cleaning skipped at {when}: {exc}")
+    if units["renamed"]:
+        print(f"[EM names] at {when}: {len(units['renamed'])} unit name(s) cleaned (a space "
+              f"at an end, or a separator → «_»): "
+              + ", ".join(f"{o!r} → {n!r}" for o, n in units["renamed"][:8])
+              + (" …" if len(units["renamed"]) > 8 else ""))
+    for old, clash in units["kept"]:
+        print(f"[EM names] at {when}: the unit {old!r} keeps its name: {clash!r} is another unit's")
+    return {"units": len(units["renamed"]), "merged": len(units["merged"]),
+            "objects": len(objects)}
 
 
 def _operator_classes():  # pragma: no cover — bpy
@@ -1231,12 +1510,18 @@ def _operator_classes():  # pragma: no cover — bpy
                                   f"{out['folder']} in {duration_words(out['seconds'])} · "
                                   f"{len(out['skipped'])} already there, "
                                   f"{len(out['revised'])} revised · "
+                                  + (f"{len(out['renamed'])} overwritten for a cleaned name · "
+                                     if out.get("renamed") else "")
                                   + (f"{len(out['moved'])} moved from proxies/ under "
                                      f"{out['code']}/ · " if out.get("moved") else "")
                                   + f"{out['stamped']} stamped · save the graph")
             if out.get("moved"):
                 print(f"[EM proxies] {len(out['moved'])} proxy file(s) moved from the "
                       f"flat proxies/ under {out['code']}/ (bytes and digests unchanged)")
+            if out.get("renamed"):
+                print(f"[EM proxies] {len(out['renamed'])} proxy file(s) overwritten: their "
+                      f"bytes differ only by a cleaned name (not a revision, the stamp "
+                      f"written again)")
 
     class EM_OT_proxies_send_to_emstudio(bpy.types.Operator):
         """Write the selected proxies into the project (as «Write proxy
