@@ -170,6 +170,78 @@ def sent_payload(graph_id: str, emjson: str, folder: str,
             "folder": str(folder or ""), "items": [i for i in items if i["unit_id"] and i["url"]]}
 
 
+# ── MICRO-PX9 · a batch of proxies written in a hurry (pure parts) ───────────
+
+def glb_scene_named(data: bytes, name: str) -> bytes:
+    """The glb ``data`` with its scenes named ``name``, the rest byte for byte.
+
+    MICRO-PX9 · the proxies are exported from a scene of their own (one object
+    at a time, nothing else to walk), and the Khronos exporter writes the
+    scene's name in the file: put back, the glb is the one an export from the
+    user's scene writes. The JSON chunk is written again as the exporter
+    writes it (``separators=(',', ':')``, padded with spaces): read and
+    written again, the 1911 glb of the Basilica come back identical."""
+    import json
+    import struct
+    if len(data) < 20 or data[:4] != b"glTF":
+        return data
+    json_len = struct.unpack_from("<I", data, 12)[0]
+    if data[16:20] != b"JSON":
+        return data
+    doc = json.loads(data[20:20 + json_len].decode("utf-8"))
+    scenes = doc.get("scenes") or []
+    if all(s.get("name") == name for s in scenes):
+        return data
+    for s in scenes:
+        s["name"] = name
+    text = json.dumps(doc, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    text += b" " * ((4 - (len(text) & 3)) & 3)
+    rest = data[20 + json_len:]
+    head = struct.pack("<4sII", b"glTF", 2, 12 + 8 + len(text) + len(rest))
+    return head + struct.pack("<I", len(text)) + b"JSON" + text + rest
+
+
+def sha256_of_bytes(data: bytes) -> str:
+    """``sha256:<hex>`` — the spelling of the graph's checksums."""
+    import hashlib
+    return "sha256:" + hashlib.sha256(data).hexdigest()
+
+
+def same_bytes_on_disk(path: str, data: bytes) -> bool:
+    """The file at ``path`` holds exactly ``data`` (the size first, then the
+    bytes): a proxy whose glb has not changed is not written again — nor its
+    stamp — and a folder that a cloud client syncs is not touched."""
+    try:
+        if os.path.getsize(path) != len(data):
+            return False
+        with open(path, "rb") as fh:
+            return fh.read() == data
+    except OSError:
+        return False
+
+
+def duration_words(seconds: float) -> str:
+    """``45 s``, ``2 min 05 s``, ``1 h 03 min``."""
+    s = max(0, int(round(seconds)))
+    if s < 60:
+        return f"{s} s"
+    if s < 3600:
+        return f"{s // 60} min {s % 60:02d} s"
+    return f"{s // 3600} h {(s % 3600) // 60:02d} min"
+
+
+def progress_line(done: int, total: int, elapsed: float) -> str:
+    """The status bar while the proxies are written: how many, how long is
+    left at the pace so far, and how to stop."""
+    pct = int(100 * done / total) if total else 100
+    if done and total > done:
+        left = f" · about {duration_words(elapsed / done * (total - done))} left"
+    else:
+        left = ""
+    return (f"Writing proxy files {done}/{total} ({pct} %){left} · "
+            f"Esc stops: the next Write resumes, unchanged proxies are skipped")
+
+
 # ── Blender ───────────────────────────────────────────────────────────────────
 
 def _bpy():  # pragma: no cover — bpy
@@ -364,7 +436,8 @@ def export_proxy_glb(context, obj, path: str) -> None:  # pragma: no cover — b
 
 
 def register_proxy_file(graph, unit_id: str, unit_name: str, path: str,
-                        *, migrate: bool = True) -> Dict[str, Any]:  # pragma: no cover — s3dgraphy
+                        *, migrate: bool = True, digest: Optional[str] = None,
+                        size: Optional[int] = None) -> Dict[str, Any]:  # pragma: no cover — s3dgraphy
     """The unit's proxy resource names these bytes: url ``proxies/<unit>.glb``
     and their checksum. A resource with no bytes yet takes them; the same
     bytes change nothing; other bytes make a REVISION (``replace_file``), the
@@ -382,9 +455,11 @@ def register_proxy_file(graph, unit_id: str, unit_name: str, path: str,
         pass
     node = graph.find_node_by_id(rid)
     data = node.data if node is not None and isinstance(node.data, dict) else {}
-    digest = sha256_of_file(path)
-    digest = digest if str(digest).startswith("sha256:") else f"sha256:{digest}"
-    size = os.path.getsize(path)
+    if digest is None:      # MICRO-PX9 · a batch knows the bytes it wrote
+        digest = sha256_of_file(path)
+        digest = digest if str(digest).startswith("sha256:") else f"sha256:{digest}"
+    if size is None:
+        size = os.path.getsize(path)
     url = proxy_url(unit_name)
     old = str(data.get("checksum") or "")
     if old == digest:
@@ -403,8 +478,8 @@ def register_proxy_file(graph, unit_id: str, unit_name: str, path: str,
     return {"resource_id": out.get("new_resource_id") or rid, "state": "revised"}
 
 
-def stamp_proxy(context, obj, path: str, resource_id: str, unit_name: str
-                ) -> Dict[str, Any]:  # pragma: no cover — bpy
+def stamp_proxy(context, obj, path: str, resource_id: str, unit_name: str,
+                *, blend_saved: Optional[bool] = None) -> Dict[str, Any]:  # pragma: no cover — bpy
     """The proxy's dtcstamp beside its glb (``birth_stamp``): exported from its
     object in this .blend, the resource id the graph gave it."""
     from .. import birth_stamp as BS
@@ -412,53 +487,261 @@ def stamp_proxy(context, obj, path: str, resource_id: str, unit_name: str
                                    parameters={"unit": unit_name},
                                    resource_id=resource_id,
                                    label=f"Proxy of {unit_name}",
-                                   register_in_graph=False, context=context)
+                                   register_in_graph=False, context=context,
+                                   blend_saved=blend_saved)
 
 
-def write_proxies(context, graph, targets) -> Dict[str, Any]:  # pragma: no cover — bpy
-    """Each ``(object, unit, unit id)`` written, registered and stamped.
-    → ``{written, revised, unchanged, stamped, failed, folder}``."""
-    where = folders_here(context)
-    if where is None:
-        raise RuntimeError(no_place_line(context))
-    out = {"written": [], "revised": [], "unchanged": [], "stamped": 0,
-           "failed": [], "folder": where["proxies"], "stamp_note": "",
-           "files": []}
-    try:
-        from ..proxy_chain import migrate_old_proxies
-        migrate_old_proxies(graph)
-    except Exception:  # noqa: BLE001 — each proxy says its own failure below
-        pass
-    for obj, unit, unit_id in targets:
-        path = proxy_file(where["proxies"], unit)
+#: MICRO-PX9 · what the last «Write proxy files…» did (a probe reads it)
+LAST_WRITE: Optional[Dict[str, Any]] = None
+#: MICRO-PX9 · the scene the proxies are exported from, one at a time
+EXPORT_SCENE = "EM proxy export"
+#: how long one step of the modal writer works before Blender draws again
+STEP_SECONDS = 0.25
+
+
+class ProxyBatch:  # pragma: no cover — bpy
+    """MICRO-PX9 · the proxies of a batch written in a hurry.
+
+    Before: each proxy changed the selection in the user's scene and called
+    the glTF exporter there, which walked the whole scene (2669 objects of
+    the Basilica, its photogrammetric meshes), moved the scene to frame 0 and
+    back, and the stamp asked git for the add-on's commit: 0.17–0.4 s per
+    proxy, more in a Blender with its viewport. Now each proxy is linked
+    alone (with its parents, unselected, as in the user's scene) into a scene
+    of its own, exported from there into memory, its scene name put back
+    (:func:`glb_scene_named`, the same bytes), and written only if the bytes
+    are not already on disk; the user's scene, its selection and its frame
+    are not touched.
+
+    :meth:`step` works for a time budget and says whether there is more, so a
+    modal operator can draw a progress bar and stop on Esc; :meth:`close`
+    removes the scene. Resuming is the same call again: a proxy whose glb
+    and stamp are already there with the same bytes is skipped («unchanged»).
+    """
+
+    def __init__(self, context, graph, targets):
+        import tempfile
+        where = folders_here(context)
+        if where is None:
+            raise RuntimeError(no_place_line(context))
+        self.graph = graph
+        self.targets = list(targets)
+        self.index = 0
+        self.where = where
+        self.scene_name = context.scene.name
+        self.user_scene = context.scene
+        self.user_layer = context.view_layer
+        bpy = _bpy()
+        #: the stamps say whether the .blend was saved when the batch began:
+        #: the export scene below makes the file «changed»
+        self.blend_saved = bool(bpy.data.filepath) and not bpy.data.is_dirty
+        self.started = None
+        self.out = {"written": [], "revised": [], "unchanged": [], "skipped": [],
+                    "stamped": 0, "failed": [], "folder": where["proxies"],
+                    "stamp_note": "", "files": [], "stopped": False,
+                    "total": len(self.targets), "seconds": 0.0}
+        self._scene = None
+        self._tmp = tempfile.mkdtemp(prefix="em-proxies-")
+        #: every stamp names the .blend by its sha256: 5.5 s for the
+        #: Basilica's 644 MB, read once (``birth_stamp.file_sha256`` keeps it).
+        #: Read in a thread, so the progress bar is there and Esc works while
+        #: it is read; the first stamp waits for it.
+        import threading
+        from .. import birth_stamp as BS
+        blend = bpy.path.abspath(bpy.data.filepath) if bpy.data.filepath else ""
+        self.blend_mb = (os.path.getsize(blend) // (1024 * 1024)) if blend and os.path.isfile(blend) else 0
+        self._reading = threading.Thread(target=BS.file_sha256, args=(blend,),
+                                         name="em-blend-digest", daemon=True)
+        self._reading.start()
+        os.makedirs(where["proxies"], exist_ok=True)
+        try:
+            from ..proxy_chain import migrate_old_proxies
+            migrate_old_proxies(graph)
+        except Exception:  # noqa: BLE001 — each proxy says its own failure below
+            pass
+
+    # the scene of the export ------------------------------------------------
+    def _export_scene(self):
+        bpy = _bpy()
+        if self._scene is None or self._scene.name not in bpy.data.scenes:
+            self._scene = bpy.data.scenes.new(EXPORT_SCENE)
+            #: the exporter moves the scene to frame 0 (export_current_frame
+            #: off) as it did in the user's scene: here it costs nothing
+            self._scene.frame_current = self.user_scene.frame_current
+            self._scene.unit_settings.scale_length = self.user_scene.unit_settings.scale_length
+        return self._scene
+
+    def export_bytes(self, context, obj) -> bytes:
+        """The proxy's glb, as :func:`export_proxy_glb` writes it."""
+        bpy = _bpy()
+        scene = self._export_scene()
+        layer = scene.view_layers[0]
+        chain, o = [], obj
+        while o is not None:                 # the parents, as in the user's scene
+            chain.append(o)
+            o = o.parent
+        lent = [o for o in chain if o.name not in scene.collection.objects]
+        for o in lent:
+            scene.collection.objects.link(o)
+        was = {"hide_viewport": obj.hide_viewport, "hide_select": obj.hide_select}
+        tmp = os.path.join(self._tmp, "proxy.glb")
+        try:
+            if obj.hide_viewport:
+                obj.hide_viewport = False
+            if obj.hide_select:
+                obj.hide_select = False
+            for other in layer.objects:
+                if other.select_get(view_layer=layer) and other is not obj:
+                    other.select_set(False, view_layer=layer)
+            obj.select_set(True, view_layer=layer)
+            layer.objects.active = obj
+            with context.temp_override(scene=scene, view_layer=layer):
+                bpy.ops.export_scene.gltf(
+                    filepath=tmp, export_format="GLB", use_selection=True,
+                    use_active_scene=True, export_apply=True,
+                    export_texcoords=True, export_normals=True,
+                    export_materials="NONE", export_yup=True, export_extras=False,
+                    export_animations=False)
+        finally:
+            for o in lent:
+                try:
+                    scene.collection.objects.unlink(o)
+                except RuntimeError:
+                    pass
+            if obj.hide_viewport != was["hide_viewport"]:
+                obj.hide_viewport = was["hide_viewport"]
+            if obj.hide_select != was["hide_select"]:
+                obj.hide_select = was["hide_select"]
+        with open(tmp, "rb") as fh:
+            data = fh.read()
+        return glb_scene_named(data, self.scene_name)
+
+    # one proxy ----------------------------------------------------------------
+    def write_one(self, context, obj, unit: str, unit_id: str) -> None:
+        out = self.out
+        path = proxy_file(self.where["proxies"], unit)
         if path is None:
             out["failed"].append(f"{unit}: not a file name")
-            continue
+            return
         try:
-            export_proxy_glb(context, obj, path)
-            reg = register_proxy_file(graph, unit_id, unit, path, migrate=False)
+            data = self.export_bytes(context, obj)
+            digest = sha256_of_bytes(data)
+            same = same_bytes_on_disk(path, data)
+            if not same:
+                with open(path, "wb") as fh:
+                    fh.write(data)
+            reg = register_proxy_file(self.graph, unit_id, unit, path, migrate=False,
+                                      digest=digest, size=len(data))
         except Exception as exc:  # noqa: BLE001 — said per proxy
             out["failed"].append(f"{unit}: {exc}")
-            continue
+            return
         out["written"].append(unit)
-        try:
-            from s3dgraphy.room_import.node import sha256_of_file
-            digest = str(sha256_of_file(path))
-            digest = digest if digest.startswith("sha256:") else f"sha256:{digest}"
-            out["files"].append({"unit_id": unit_id, "unit_name": unit,
-                                 "url": relative_url(os.path.dirname(where["proxies"]), path),
-                                 "checksum": digest, "size_bytes": os.path.getsize(path)})
-        except Exception:  # noqa: BLE001 — the send says less, the file is there
-            pass
+        out["files"].append({"unit_id": unit_id, "unit_name": unit,
+                             "url": relative_url(os.path.dirname(self.where["proxies"]), path),
+                             "checksum": digest, "size_bytes": len(data)})
         if reg["state"] == "revised":
             out["revised"].append(unit)
         elif reg["state"] == "unchanged":
             out["unchanged"].append(unit)
-        st = stamp_proxy(context, obj, path, reg["resource_id"], unit)
+        if same and _stamp_says(path, digest):
+            out["skipped"].append(unit)       # the same bytes, their stamp there
+            out["stamped"] += 1
+            return
+        #: the stamp reads the user's scene (its graph, its RMs), not the
+        #: export scene the window shows during a step
+        with context.temp_override(scene=self.user_scene, view_layer=self.user_layer):
+            st = stamp_proxy(context, obj, path, reg["resource_id"], unit,
+                             blend_saved=self.blend_saved)
         if st.get("state") in ("stamped", "revised", "unchanged"):
             out["stamped"] += 1
         elif not out["stamp_note"]:
             out["stamp_note"] = st.get("line") or ""
+
+    # the loop -----------------------------------------------------------------
+    def step(self, context, budget: Optional[float] = None) -> bool:
+        """Write proxies for ``budget`` seconds (all of them with None).
+        → True while some are left."""
+        import time
+        self._reading.join()
+        if self.started is None:
+            self.started = time.perf_counter()
+        until = None if budget is None else time.perf_counter() + budget
+        #: the exporter shows the scene it walks in the window
+        #: (``window.scene = …``). Shown back after EACH proxy, the user's scene
+        #: rebuilt its dependency graph each time — a proxy linked to the
+        #: export scene tags every graph's relations: 64 ms per proxy in the
+        #: Basilica, against 2 ms for the export. The window shows the export
+        #: scene for one step and the user's scene comes back at its end,
+        #: before Blender draws: one rebuild per step.
+        window = getattr(context, "window", None)
+        shown = window.scene if window is not None else None
+        scene = self._export_scene()
+        try:
+            if window is not None and shown != scene:
+                window.scene = scene
+            while self.index < len(self.targets):
+                obj, unit, unit_id = self.targets[self.index]
+                self.index += 1
+                self.write_one(context, obj, unit, unit_id)
+                if until is not None and time.perf_counter() >= until:
+                    break
+        finally:
+            if window is not None and shown is not None and window.scene != shown:
+                window.scene = shown
+        self.out["seconds"] = time.perf_counter() - self.started
+        return self.index < len(self.targets)
+
+    @property
+    def done(self) -> int:
+        return self.index
+
+    @property
+    def ready(self) -> bool:
+        """The .blend's digest has been read (the stamps need it)."""
+        return not self._reading.is_alive()
+
+    def progress(self) -> str:
+        if not self.ready:
+            return (f"Writing proxy files: reading the .blend ({self.blend_mb} MB) "
+                    f"for their stamps… · Esc stops")
+        return progress_line(self.index, len(self.targets), self.out["seconds"])
+
+    def close(self, *, stopped: bool = False) -> Dict[str, Any]:
+        import shutil
+        bpy = _bpy()
+        self.out["stopped"] = stopped and self.index < len(self.targets)
+        if self._scene is not None:
+            try:
+                bpy.data.scenes.remove(self._scene)
+            except (ReferenceError, RuntimeError):
+                pass
+            self._scene = None
+        shutil.rmtree(self._tmp, ignore_errors=True)
+        return self.out
+
+
+def _stamp_says(path: str, digest: str) -> bool:  # pragma: no cover — dtcstamp
+    """The stamp beside ``path`` is of these bytes."""
+    try:
+        from .. import birth_stamp as BS
+        target = BS.stamp_path_for(path)
+        if not os.path.isfile(target):
+            return False
+        stamp = BS._dtcstamp().read_stamp(target)
+        return (stamp.get("self") or {}).get("digest") == digest
+    except Exception:  # noqa: BLE001 — no stamp read: it is written again
+        return False
+
+
+def write_proxies(context, graph, targets) -> Dict[str, Any]:  # pragma: no cover — bpy
+    """Each ``(object, unit, unit id)`` written, registered and stamped, in
+    one go (:class:`ProxyBatch`; the operator steps it with a progress bar).
+    → ``{written, revised, unchanged, skipped, stamped, failed, folder, files}``."""
+    batch = ProxyBatch(context, graph, targets)
+    try:
+        batch.step(context)
+    finally:
+        out = batch.close()
     return out
 
 
@@ -484,6 +767,10 @@ def _operator_classes():  # pragma: no cover — bpy
             name="Which", default="ALL",
             items=[("SELECTED", "The selected proxies", ""),
                    ("ALL", "Every proxy of the graph", "")])
+        #: MICRO-PX9 · step by step with a progress bar, Esc stops (set by
+        #: invoke: the dialog's «Write»; a script may ask for it too)
+        progress: bpy.props.BoolProperty(  # type: ignore
+            name="Progress", default=False, options={"HIDDEN", "SKIP_SAVE"})
 
         @classmethod
         def poll(cls, context):
@@ -496,6 +783,7 @@ def _operator_classes():  # pragma: no cover — bpy
                 return {"CANCELLED"}
             self.which = ("SELECTED" if proxy_targets(context, graph, selected_only=True)
                           else "ALL")
+            self.progress = True    # MICRO-PX9 · from the UI: a progress bar, Esc stops
             return context.window_manager.invoke_props_dialog(
                 self, width=460, title="Write proxy files", confirm_text="Write")
 
@@ -525,19 +813,77 @@ def _operator_classes():  # pragma: no cover — bpy
                 self.report({"WARNING"}, "no proxy of this graph in the scene")
                 return {"CANCELLED"}
             try:
-                out = write_proxies(context, graph, targets)
+                batch = ProxyBatch(context, graph, targets)
             except RuntimeError as exc:
                 self.report({"ERROR"}, str(exc))
                 return {"CANCELLED"}
+            if self.progress and context.window is not None and not bpy.app.background:
+                #: MICRO-PX9 · step by step, Blender draws in between: the
+                #: status bar says how many and how long, Esc stops
+                self._batch = batch
+                wm = context.window_manager
+                self._timer = wm.event_timer_add(0.01, window=context.window)
+                wm.progress_begin(0, len(batch.targets))
+                wm.modal_handler_add(self)
+                context.workspace.status_text_set(batch.progress())
+                return {"RUNNING_MODAL"}
+            try:
+                batch.step(context)
+            finally:
+                out = batch.close()
+            global LAST_WRITE
+            LAST_WRITE = out
+            self._say(out)
+            return {"FINISHED"}
+
+        def modal(self, context, event):
+            batch = self._batch
+            if event.type == "ESC" and event.value == "PRESS":
+                return self._end(context, stopped=True)
+            if event.type != "TIMER":
+                return {"PASS_THROUGH"}
+            if not batch.ready:
+                context.workspace.status_text_set(batch.progress())
+                return {"RUNNING_MODAL"}
+            try:
+                more = batch.step(context, STEP_SECONDS)
+            except Exception as exc:  # noqa: BLE001 — the batch closes, the error is said
+                self.report({"ERROR"}, f"writing the proxies stopped: {exc}")
+                return self._end(context, stopped=True)
+            context.window_manager.progress_update(batch.done)
+            context.workspace.status_text_set(batch.progress())
+            if not more:
+                return self._end(context, stopped=False)
+            return {"RUNNING_MODAL"}
+
+        def _end(self, context, *, stopped):
+            wm = context.window_manager
+            if getattr(self, "_timer", None) is not None:
+                wm.event_timer_remove(self._timer)
+                self._timer = None
+            wm.progress_end()
+            context.workspace.status_text_set(None)
+            out = self._batch.close(stopped=stopped)
+            self._batch = None
+            global LAST_WRITE
+            LAST_WRITE = out
+            self._say(out)
+            for area in context.screen.areas if context.screen else ():
+                area.tag_redraw()
+            return {"CANCELLED"} if stopped else {"FINISHED"}
+
+        def _say(self, out):
             for f in out["failed"][:4]:
                 self.report({"WARNING"}, f"not written: {f}")
             if out["stamp_note"]:
                 self.report({"WARNING"}, f"stamp: {out['stamp_note']}")
-            self.report({"INFO"}, f"{len(out['written'])} proxy file(s) in "
-                                  f"{out['folder']} · {len(out['revised'])} revised, "
-                                  f"{len(out['unchanged'])} unchanged · "
+            head = (f"stopped at {len(out['written']) + len(out['failed'])}/{out['total']} "
+                    f"(Write again to go on) · " if out.get("stopped") else "")
+            self.report({"INFO"}, f"{head}{len(out['written'])} proxy file(s) in "
+                                  f"{out['folder']} in {duration_words(out['seconds'])} · "
+                                  f"{len(out['skipped'])} already there, "
+                                  f"{len(out['revised'])} revised · "
                                   f"{out['stamped']} stamped · save the graph")
-            return {"FINISHED"}
 
     class EM_OT_proxies_send_to_emstudio(bpy.types.Operator):
         """Write the selected proxies into the project (as «Write proxy

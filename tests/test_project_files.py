@@ -92,3 +92,50 @@ def test_what_blender_tells_emstudio_after_writing():
     assert p["graph_id"] == "g1" and p["emjson"] == "/p/EM/x.em.json"
     assert p["items"] == [{"unit_id": "u1", "unit_name": "USM487", "url": "proxies/USM487.glb",
                            "checksum": "sha256:ab", "size_bytes": 12}]
+
+
+# ── MICRO-PX9 · writing the proxies in a hurry ───────────────────────────────
+
+def _glb(doc, binary=b"\x00\x01\x02\x03"):
+    import json
+    import struct
+    text = json.dumps(doc, separators=(",", ":")).encode()
+    text += b" " * ((4 - (len(text) & 3)) & 3)
+    body = struct.pack("<I", len(text)) + b"JSON" + text
+    body += struct.pack("<I", len(binary)) + b"BIN\x00" + binary
+    return b"glTF" + struct.pack("<II", 2, 12 + len(body)) + body
+
+
+def test_the_scene_name_is_put_back_and_nothing_else_changes():
+    doc = {"asset": {"generator": "Khronos glTF Blender I/O v5.2.39", "version": "2.0"},
+           "scene": 0, "scenes": [{"name": "Scene", "nodes": [0]}],
+           "nodes": [{"mesh": 0, "name": "BSL.12349", "scale": [0.38788720965385437] * 3}]}
+    original = _glb(doc)
+    exported = _glb({**doc, "scenes": [{"name": "EM proxy export", "nodes": [0]}]})
+    assert exported != original
+    assert pf.glb_scene_named(exported, "Scene") == original
+    assert pf.glb_scene_named(original, "Scene") is original     # already so: untouched
+    assert pf.glb_scene_named(b"not a glb", "Scene") == b"not a glb"
+
+
+def test_a_proxy_with_the_same_bytes_is_not_written_again(tmp_path):
+    p = tmp_path / "US1.glb"
+    assert pf.same_bytes_on_disk(str(p), b"abc") is False       # nothing there
+    p.write_bytes(b"abc")
+    assert pf.same_bytes_on_disk(str(p), b"abc") is True
+    assert pf.same_bytes_on_disk(str(p), b"abd") is False
+    assert pf.same_bytes_on_disk(str(p), b"abcd") is False
+    assert pf.sha256_of_bytes(b"abc") == (
+        "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+
+
+def test_the_progress_says_how_many_how_long_and_how_to_stop():
+    assert pf.duration_words(45) == "45 s"
+    assert pf.duration_words(125) == "2 min 05 s"
+    assert pf.duration_words(3780) == "1 h 03 min"
+    line = pf.progress_line(100, 1911, 10.0)
+    assert line.startswith("Writing proxy files 100/1911 (5 %)")
+    assert "about 3 min 01 s left" in line
+    assert "Esc stops" in line and "resumes" in line
+    assert "left" not in pf.progress_line(0, 1911, 0.0)
+    assert "left" not in pf.progress_line(1911, 1911, 20.0)

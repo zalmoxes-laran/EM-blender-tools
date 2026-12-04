@@ -465,15 +465,31 @@ def addon_commit(folder: str) -> str:
     except (OSError, ValueError):
         pass
     if os.path.isdir(os.path.join(folder, ".git")):
+        #: MICRO-PX9 · asked once per commit, not once per stamp: a batch of
+        #: 1911 proxies forked git 1911 times (23 ms each). The key is the
+        #: mtime of .git/logs/HEAD, which every commit and checkout appends to.
+        try:
+            key = (folder, os.stat(os.path.join(folder, ".git", "logs", "HEAD")).st_mtime_ns)
+        except OSError:
+            key = None
+        if key is not None and key in _COMMITS:
+            return _COMMITS[key]
         import subprocess
         try:
             res = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=folder,
                                  capture_output=True, text=True, timeout=5)
             if res.returncode == 0:
-                return res.stdout.strip()
+                commit = res.stdout.strip()
+                if key is not None:
+                    _COMMITS.clear()
+                    _COMMITS[key] = commit
+                return commit
         except (OSError, subprocess.SubprocessError):
             pass
     return ""
+
+
+_COMMITS: Dict[Any, str] = {}
 
 
 def software_entry(name: str, folder: str) -> Dict[str, str]:
@@ -544,7 +560,8 @@ def local_operator() -> Optional[Dict[str, Any]]:
         return None
 
 
-def master_of(obj, *, graph=None, scene=None) -> Optional[Dict[str, Any]]:
+def master_of(obj, *, graph=None, scene=None,
+              blend_saved: Optional[bool] = None) -> Optional[Dict[str, Any]]:
     """What Blender knows of the object an export started from.
 
     The master's id is EMtools' internal resource (``<rm>_res_blend``) when the
@@ -565,7 +582,10 @@ def master_of(obj, *, graph=None, scene=None) -> Optional[Dict[str, Any]]:
     blend = bpy.path.abspath(bpy.data.filepath) if bpy.data.filepath else ""
     return {"resource_id": rid, "label": obj.name, "locator": locator,
             "blend_digest": file_sha256(blend),
-            "blend_saved": bool(blend) and not bpy.data.is_dirty,
+            #: MICRO-PX9 · a batch says how the file was when it began (its
+            #: own export scene makes the file «changed»)
+            "blend_saved": bool(blend) and (not bpy.data.is_dirty if blend_saved is None
+                                            else bool(blend_saved)),
             "fingerprint": impronta_di(obj), "rm_id": rm_id}
 
 
@@ -589,7 +609,8 @@ def stamp_blender_export(path: str, *, objects=None, dtc_kind: str = KIND_EXPORT
                          register_in_graph: bool = True, context=None,
                          force: bool = False, tier: str = "distribution",
                          master_kind: Optional[str] = None,
-                         revision_of: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+                         revision_of: Optional[Dict[str, Any]] = None,
+                         blend_saved: Optional[bool] = None) -> Dict[str, Any]:
     """THE call for an export made in Blender — EMtools' and 3DSC's.
 
     ``objects`` the meshes it was made from (the masters); ``producer`` the
@@ -604,7 +625,8 @@ def stamp_blender_export(path: str, *, objects=None, dtc_kind: str = KIND_EXPORT
                 "stamp_path": "", "stamp": None}
     ctx = context or bpy.context
     graph = active_graph(ctx)
-    masters = [m for m in (master_of(o, graph=graph, scene=getattr(ctx, "scene", None))
+    masters = [m for m in (master_of(o, graph=graph, scene=getattr(ctx, "scene", None),
+                                     blend_saved=blend_saved)
                            for o in (objects or [])) if m]
     how = {"dtc_kind": dtc_kind}
     if technique:
