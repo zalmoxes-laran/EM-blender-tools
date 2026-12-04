@@ -28,6 +28,9 @@ def test_without_a_tree_beside_the_emjson(tmp_path):
 
 def test_never_saved_has_no_place():
     assert pf.project_folders(None, "") is None
+    # MICRO-PX8 · a path written on Windows is no place on a Mac (and back)
+    if os.sep == "/":
+        assert pf.project_folders(None, r"C:\Users\U\OneDrive - CNR\06_EM\Basilica.em.json") is None
     assert pf.project_folders(None, None) is None
 
 
@@ -57,3 +60,35 @@ def test_object_and_unit_meet_as_the_old_exporter_did():
     assert pf.unit_for_object("US1.001", units) is None
     assert pf.unit_for_object("Cube", units) is None
     assert pf.unit_for_object("A.B.USV100", units) == "USV100"
+
+
+def test_the_graph_code_wins_and_spaces_at_the_ends_are_read_away():
+    """MICRO-PX8 · the Basilica: ``A4`` is also a model of 3.7 M vertices,
+    ``BSL.A4`` its proxy; 43 proxies are named ``BSL.408994 ``."""
+    units = ["A4", "408994", "Cn3", "1"]
+    assert pf.unit_for_object("BSL.A4", units, "BSL") == "A4"
+    assert pf.unit_for_object("BSL.408994 ", units, "BSL") == "408994"
+    assert pf.unit_for_object(" 408994", units) == "408994"
+    assert pf.unit_for_object("Cube", units, "BSL") is None
+    model, proxy, spaced, other = object(), object(), object(), object()
+    by_name = {"A4": model, "BSL.A4": proxy, "BSL.408994 ": spaced,
+               "Plane.1": other}
+    assert pf.object_for_unit("A4", by_name, "BSL") is proxy
+    assert pf.object_for_unit("A4", {"A4": model}, "BSL") is model
+    assert pf.object_for_unit("408994", by_name, "BSL") is spaced
+    assert pf.object_for_unit("Cn3", by_name, "BSL") is None
+    # without a code the exact name still comes first (the old exporter)
+    assert pf.object_for_unit("A4", by_name) is model
+
+
+def test_what_blender_tells_emstudio_after_writing():
+    """MICRO-PX8 · «Send to EMStudio»: the graph, the em.json, per unit its id,
+    url, digest and size; a row without a unit id or url is not sent."""
+    p = pf.sent_payload("g1", "/p/EM/x.em.json", "/p/EM/proxies", [
+        {"unit_id": "u1", "unit_name": "USM487", "url": "proxies/USM487.glb",
+         "checksum": "sha256:ab", "size_bytes": 12},
+        {"unit_id": "", "unit_name": "x", "url": "proxies/x.glb"}])
+    assert pf.SENT_FRAME == "proxies_sent"
+    assert p["graph_id"] == "g1" and p["emjson"] == "/p/EM/x.em.json"
+    assert p["items"] == [{"unit_id": "u1", "unit_name": "USM487", "url": "proxies/USM487.glb",
+                           "checksum": "sha256:ab", "size_bytes": 12}]

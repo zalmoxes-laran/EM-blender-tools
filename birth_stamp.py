@@ -364,11 +364,33 @@ def write_hints(path: str, stamp_path: str, digest: str, masters: List[Dict[str,
     return hints_path
 
 
+#: MICRO-PX8 · the digest of a file, kept while its size and mtime stay the same
+_DIGESTS: Dict[Any, str] = {}
+
+
 def file_sha256(path: str) -> str:
-    """``sha256:<hex>`` of a file (the ``.blend`` on disk), or ``""``."""
+    """``sha256:<hex>`` of a file (the ``.blend`` on disk), or ``""``.
+
+    MICRO-PX8 · remembered by (path, size, mtime): every stamp of an export
+    asks the digest of the .blend it came from, and a batch of exports from
+    one file read it once per file each time — the Basilica's 644 MB .blend
+    took 5.3 s per proxy, 1869 proxies ≈ 2 h 45 min of hashing the same
+    bytes. A file written again (another size or mtime) is read again."""
     if not path or not os.path.isfile(path):
         return ""
-    return _dtcstamp().file_digest(path)
+    try:
+        st = os.stat(path)
+        key = (os.path.abspath(path), st.st_size, st.st_mtime_ns)
+    except OSError:
+        key = None
+    if key is not None and key in _DIGESTS:
+        return _DIGESTS[key]
+    digest = _dtcstamp().file_digest(path)
+    if key is not None and digest:
+        if len(_DIGESTS) >= 8:          # a few files at a time is what a batch needs
+            _DIGESTS.clear()
+        _DIGESTS[key] = digest
+    return digest
 
 
 def report_line(results: List[Dict[str, Any]]) -> str:

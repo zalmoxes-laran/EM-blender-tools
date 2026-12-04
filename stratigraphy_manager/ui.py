@@ -449,6 +449,14 @@ class EM_ToolsPanel:
         # (EM/proxies/<unit>.glb), so the graph names them outside Blender
         toolbar.operator("em.proxies_write_files", text="Write proxy files…",
                          icon='EXPORT')
+        # MICRO-PX8 · …and, with EMStudio connected as a sidecar, sent to it
+        try:
+            from ..sync_manager.operators import is_running
+            if is_running():
+                toolbar.operator("em.proxies_send_to_emstudio", text="Send to EMStudio",
+                                 icon='LINKED')
+        except Exception:  # noqa: BLE001
+            pass
         
         # ==================
         # SELECTED ITEM DETAILS
