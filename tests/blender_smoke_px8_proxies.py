@@ -13,7 +13,8 @@ the em.json, never beside the original.
 
 (1) the graph code wins: ``A4`` / ``Cn3`` are models of millions of vertices,
 ``BSL.A4`` / ``BSL.Cn3`` their proxies; (2) a name with a space at its end
-(``BSL.408994 ``) is a proxy; (3) a proxy in a collection excluded from the
+(``BSL.408994 ``) is a proxy — since MICRO-PX10 its space is trimmed at the
+load, and the files go under the graph's code (``proxies/BSL/``); (3) a proxy in a collection excluded from the
 view layer (``BSL.USM2``) is written, the collections stay as they were;
 (4) «Send to EMStudio» writes the selected proxies and broadcasts
 ``proxies_sent`` with url, digest and size (a stand-in for the sidecar's
@@ -76,7 +77,8 @@ targets = pf.proxy_targets(bpy.context, graph, selected_only=False)
 by_unit = {u: o.name for o, u, _ in targets}
 check("A4 → BSL.A4 (not the 3.7 M model)", by_unit.get("A4") == "BSL.A4", str(by_unit.get("A4")))
 check("Cn3 → BSL.Cn3", by_unit.get("Cn3") == "BSL.Cn3", str(by_unit.get("Cn3")))
-check("408994 → 'BSL.408994 '", by_unit.get("408994") == "BSL.408994 ",
+# MICRO-PX10 · the space at the end of the name is a typo: gone at the load
+check("408994 → 'BSL.408994' (its space trimmed at the load)", by_unit.get("408994") == "BSL.408994",
       repr(by_unit.get("408994")))
 print("[SMOKE] targets:", len(targets))
 
@@ -90,7 +92,8 @@ check("the three written", sorted(out["written"]) == ["408994", "A4", "USM2"],
       f"{out['written']} failed {out['failed']}")
 after = {o.name: tuple(c.name for c in o.users_collection) for o, _, _ in pick}
 check("collections as they were", before == after)
-a4 = os.path.join(where["proxies"], "A4.glb")
+# MICRO-PX10 · under the graph's code
+a4 = os.path.join(where["proxies"], "BSL", "A4.glb")
 check("A4.glb is a proxy's size", os.path.isfile(a4) and os.path.getsize(a4) < 100_000,
       str(os.path.getsize(a4) if os.path.isfile(a4) else None))
 
@@ -123,10 +126,10 @@ finally:
 frame = fake.frames[-1] if fake.frames else {}
 check("one proxies_sent frame", frame.get("type") == "proxies_sent", str(frame.get("type")))
 items = (frame.get("payload") or {}).get("items") or []
-cn3 = os.path.join(where["proxies"], "Cn3.glb")
+cn3 = os.path.join(where["proxies"], "BSL", "Cn3.glb")
 digest = "sha256:" + hashlib.sha256(open(cn3, "rb").read()).hexdigest() if os.path.isfile(cn3) else ""
 check("…naming Cn3 with its url, digest and size",
-      len(items) == 1 and items[0]["url"] == "proxies/Cn3.glb" and items[0]["checksum"] == digest
+      len(items) == 1 and items[0]["url"] == "proxies/BSL/Cn3.glb" and items[0]["checksum"] == digest
       and items[0]["size_bytes"] == os.path.getsize(cn3), json.dumps(items)[:300])
 check("…and the em.json and graph", (frame.get("payload") or {}).get("emjson") == EMJ
       and frame.get("graph_id") == row.name, json.dumps(frame.get("payload", {}))[:200])

@@ -36,9 +36,25 @@ _HAS_SEMANTIC_SHAPE = "has_semantic_shape"
 _HAS_LINKED_RESOURCE = "has_linked_resource"
 
 
-def proxy_url(unit_name: str) -> str:
-    """Il percorso del glb di un proxy: ``proxies/<US>.glb`` (nome dell'unità,
-    senza il prefisso di grafo che l'oggetto Blender può avere)."""
+def code_folder(code: Optional[str]) -> Optional[str]:
+    """MICRO-PX10 · la sottocartella dei proxy di un grafo: il suo codice
+    (``BSL``), se è un nome di cartella possibile; None altrimenti (nessun
+    codice, o un codice con un separatore: i proxy restano in ``proxies/``)."""
+    text = str(code or "").strip()
+    if not text or text in (".", "..") or any(c in text for c in '/\\:*?"<>|'):
+        return None
+    return text
+
+
+def proxy_url(unit_name: str, code: Optional[str] = None) -> str:
+    """Il percorso del glb di un proxy: ``proxies/<codice>/<US>.glb`` (E.D.,
+    4 dic 2026, MICRO-PX10: per CODICE del grafo, non per nome del file
+    em.json, che si rinomina), ``proxies/<US>.glb`` per un grafo senza codice.
+    Il nome è quello dell'unità, senza il prefisso che l'oggetto Blender può
+    avere."""
+    folder = code_folder(code)
+    if folder:
+        return f"{PROXY_DIR}/{folder}/{unit_name}.glb"
     return f"{PROXY_DIR}/{unit_name}.glb"
 
 
@@ -104,14 +120,34 @@ def glb_proxy(graph, unit_id: str) -> Tuple[Optional[Any], Optional[Any]]:
     return None, None
 
 
+def graph_code(graph) -> Optional[str]:
+    """MICRO-PX10 · il codice del grafo (``graph_code.graph_code_of``), o None."""
+    try:
+        from .graph_code import graph_code_of
+    except ImportError:          # caricato da solo (i test)
+        try:
+            from graph_code import graph_code_of  # type: ignore
+        except ImportError:
+            return None
+    try:
+        return graph_code_of(graph)
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def ensure_unit_proxy(graph, unit_id: str, unit_name: str, *,
-                      author: Optional[str] = None) -> Dict[str, Any]:
+                      author: Optional[str] = None,
+                      code: Optional[str] = "") -> Dict[str, Any]:
     """Il proxy-glb dell'unità: c'è → lo si riusa, non c'è → lo si crea.
 
     Non riscrive il percorso di un proxy che c'è già: il nome del file lo
     decide l'export Heriverse (che lo pulisce con `clean_filename`) e lo scrive
     nella risorsa; rimetterlo qui a ogni aggiornamento farebbe oscillare il
     grafo fra due valori.
+
+    MICRO-PX10 · una catena nuova nomina ``proxies/<codice>/<US>.glb``:
+    ``code`` è il codice del grafo (``""``, il default, lo legge dal grafo;
+    None: nessuna sottocartella).
 
     Returns ``{shape_id, property_id, resource_id, created, warnings}``.
     """
@@ -126,7 +162,9 @@ def ensure_unit_proxy(graph, unit_id: str, unit_name: str, *,
                 "warnings": []}
 
     from s3dgraphy.api import create_geometry_proxy
-    result = create_geometry_proxy(graph, unit_id, {"url": proxy_url(unit_name)},
+    if code == "":
+        code = graph_code(graph)
+    result = create_geometry_proxy(graph, unit_id, {"url": proxy_url(unit_name, code)},
                                    author=author)
     shape = graph.find_node_by_id(result.shape_id)
     if shape is not None and result.created:

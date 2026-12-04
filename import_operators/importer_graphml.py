@@ -185,6 +185,12 @@ class EM_import_GraphML(bpy.types.Operator):
                         graphml.graph_code = graph_instance.attributes['graph_code']
                     elif hasattr(graphml, 'graph_code'):  # Assicuriamoci che la proprietà esista
                         graphml.graph_code = "site_id"  # Valore di fallback
+                    # MICRO-PX10 · lo spazio in fondo a un nome è un refuso: va via (solo nel log)
+                    try:
+                        from ..sync_manager.project_files import trim_names_here
+                        trim_names_here(context, graph_instance, when="load")
+                    except Exception as exc:  # noqa: BLE001
+                        print(f"[GraphML import] names not trimmed: {exc}")
 
                     # Propagate import warnings from s3dgraphy to Blender UI property
                     if hasattr(graph_instance, 'warnings') and graph_instance.warnings:

@@ -84,14 +84,205 @@ def model_folder(models_root: str, container_label: Optional[str]) -> str:
     return os.path.join(models_root, safe_folder(container_label or ""))
 
 
-def proxy_file(proxies_root: str, unit_name: str) -> Optional[str]:
-    """``<proxies>/<unit>.glb``, the file the graph's ``proxies/<unit>.glb``
-    names. None for a unit name that cannot be a file name (a separator in
-    it): the url and the file would not meet."""
+def proxy_file(proxies_root: str, unit_name: str,
+               code: Optional[str] = None) -> Optional[str]:
+    """``<proxies>/<code>/<unit>.glb``, the file the graph's
+    ``proxies/<code>/<unit>.glb`` names (MICRO-PX10, E.D. 4 Dec 2026: the
+    proxies of a graph sit in a folder named by the graph's CODE, not by the
+    em.json's file name, which breaks when the file is renamed; two graphs of
+    one folder no longer write over each other's files). A graph with no code
+    (or a code that cannot be a folder name): ``<proxies>/<unit>.glb``.
+    None for a unit name that cannot be a file name (a separator in it): the
+    url and the file would not meet."""
     name = str(unit_name or "")
     if not name or "/" in name or "\\" in name or name in (".", ".."):
         return None
+    folder = _code_folder(code)
+    if folder:
+        return os.path.join(proxies_root, folder, f"{name}.glb")
     return os.path.join(proxies_root, f"{name}.glb")
+
+
+def _code_folder(code: Optional[str]) -> Optional[str]:
+    try:
+        from ..proxy_chain import code_folder
+    except ImportError:          # loaded alone (the tests)
+        from proxy_chain import code_folder  # type: ignore
+    return code_folder(code)
+
+
+def _stamp_safe(name: str) -> str:
+    """The name dtcstamp gives a file's stamp and hints (``409171+409172.glb``
+    → ``409171_409172.glb``; ``Muro di cinta.glb`` → ``Muro_di_cinta.glb``)."""
+    return "".join(c if c.isalnum() or c in "-_." else "_" for c in str(name))
+
+
+def proxy_siblings(path: str) -> List[str]:
+    """The files that travel with a proxy's glb: its stamp, its hints, the
+    stamps of its previous bytes (``<glb>.prev-<hash>.stamp.json``) — named
+    by the glb's name or by dtcstamp's safe spelling of it."""
+    folder, name = os.path.split(path)
+    heads = {name + ".", _stamp_safe(name) + "."}
+    try:
+        return sorted(os.path.join(folder, f) for f in os.listdir(folder)
+                      if any(f.startswith(h) for h in heads))
+    except OSError:
+        return []
+
+
+def move_proxy_files(src: str, dst: str) -> bool:
+    """MICRO-PX10 · a proxy's glb moved from ``src`` to ``dst`` (another
+    folder, the same name) with its stamp, hints and previous stamps: the
+    bytes and the digests do not change, the hints learn the new place
+    (``seen``, as dtcstamp writes it). False when ``dst`` is taken or ``src``
+    is not there (nothing moved)."""
+    if not os.path.isfile(src) or os.path.exists(dst):
+        return False
+    siblings = proxy_siblings(src)
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    os.replace(src, dst)
+    for sib in siblings:
+        target = os.path.join(os.path.dirname(dst), os.path.basename(sib))
+        if not os.path.exists(target):
+            os.replace(sib, target)
+    folder, name = os.path.split(dst)
+    _hints_seen(os.path.join(folder, _stamp_safe(name) + ".hints.json"), dst)
+    return True
+
+
+def _hints_seen(hints_path: str, path: str) -> None:
+    """The hints of a moved proxy say where its bytes are now."""
+    import json
+    import time
+    if not os.path.isfile(hints_path):
+        return
+    try:
+        with open(hints_path, encoding="utf-8") as fh:
+            hints = json.load(fh)
+        seen = hints.setdefault("seen", [])
+        where = os.path.abspath(path)
+        if not any(isinstance(x, dict) and x.get("locator") == where for x in seen):
+            seen.append({"locator": where, "kind": "local", "scope": "private",
+                         "when": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
+        with open(hints_path, "w", encoding="utf-8") as fh:
+            json.dump(hints, fh, indent=1, ensure_ascii=False)
+            fh.write("\n")
+    except (OSError, ValueError):
+        pass                    # a hint is a hint: the move stands
+
+
+def recode_plan(proxies_root: str, old: Optional[str], new: str,
+                urls: Iterable[str]) -> List[Dict[str, str]]:
+    """MICRO-PX10 · what changing a graph's code from ``old`` to ``new`` does
+    to its proxy files: each url of the graph under ``proxies/<old>/`` — and
+    each flat ``proxies/<unit>.glb`` of the graph, not migrated yet — goes to
+    ``proxies/<new>/<unit>.glb``. → ``[{url, new_url, src, dst, state}]``,
+    ``state`` ``move`` (the file is there), ``missing`` (only the url
+    changes) or ``taken`` (a file is already at the destination: nothing moves,
+    the url stays)."""
+    folder_new = _code_folder(new)
+    folder_old = _code_folder(old)
+    base = os.path.dirname(proxies_root)
+    out = []
+    seen = set()
+    for url in urls:
+        url = str(url or "")
+        if url in seen:          # a revision names the same file as the current
+            continue
+        seen.add(url)
+        parts = url.split("/")
+        if not url.endswith(".glb") or parts[0] != PROXIES_BESIDE:
+            continue
+        if len(parts) == 3 and folder_old and parts[1] == folder_old:
+            name = parts[2]
+        elif len(parts) == 2:
+            name = parts[1]
+        else:
+            continue
+        new_url = (f"{PROXIES_BESIDE}/{folder_new}/{name}" if folder_new
+                   else f"{PROXIES_BESIDE}/{name}")
+        if new_url == url:
+            continue
+        src = os.path.join(base, *url.split("/"))
+        dst = os.path.join(base, *new_url.split("/"))
+        state = ("taken" if os.path.exists(dst) else
+                 "move" if os.path.isfile(src) else "missing")
+        out.append({"url": url, "new_url": new_url, "src": src, "dst": dst,
+                    "state": state})
+    return out
+
+
+def apply_recode(plan: List[Dict[str, str]]) -> Dict[str, List[str]]:
+    """The moves of :func:`recode_plan` done. → ``{moved, missing, taken}``
+    (urls); the caller rewrites the graph's urls of ``moved`` and ``missing``."""
+    out: Dict[str, List[str]] = {"moved": [], "missing": [], "taken": []}
+    for step in plan:
+        if step["state"] == "move" and move_proxy_files(step["src"], step["dst"]):
+            out["moved"].append(step["url"])
+        elif step["state"] == "missing":
+            out["missing"].append(step["url"])
+        else:
+            out["taken"].append(step["url"])
+    try:                         # the old code's folder, left empty, goes
+        for step in plan:
+            folder = os.path.dirname(step["src"])
+            if os.path.basename(os.path.dirname(folder)) == PROXIES_BESIDE \
+                    and os.path.isdir(folder) and not os.listdir(folder):
+                os.rmdir(folder)
+    except OSError:
+        pass
+    return out
+
+
+def valid_code(code: str) -> Optional[str]:
+    """MICRO-PX10 · why ``code`` cannot be a graph's code, or None. It names a
+    folder (``proxies/<code>/``) and prefixes the objects (``<code>.US1``):
+    not empty, no spaces at its ends, nothing a file system refuses."""
+    text = str(code or "")
+    if not text.strip():
+        return "the code is empty"
+    if text != text.strip():
+        return "the code begins or ends with a space"
+    if _code_folder(text) is None:
+        return 'the code holds a character a folder name cannot have (/ \\ : * ? " < > |)'
+    return None
+
+
+def renamed_prefix(names: Iterable[str], old: str, new: str) -> List[tuple]:
+    """``[(name, new name)]``: the objects named ``<old>.<rest>`` become
+    ``<new>.<rest>``; a new name already taken by another object is left out
+    (said by the caller)."""
+    names = list(names)
+    taken = set(names)
+    out = []
+    if not old or not new or old == new:
+        return out
+    for name in names:
+        if name.startswith(old + "."):
+            target = new + name[len(old):]
+            if target not in taken:
+                out.append((name, target))
+    return out
+
+
+# ── MICRO-PX10 · a space at the ends of a name is a typo ─────────────────────
+
+def trimmed_names(names: Iterable[str]) -> List[tuple]:
+    """``[(name, trimmed)]`` for the names with spaces at their ends (E.D.,
+    4 Dec 2026: spaces INSIDE a name are allowed by design; a space at the
+    end — or at the beginning — is a typo and goes by itself). A trimmed name
+    another name already has is left out: two things would become one."""
+    names = list(names)
+    taken = set(names)
+    out = []
+    for name in names:
+        if not isinstance(name, str):
+            continue
+        clean = name.strip()
+        if clean != name and clean and clean not in taken:
+            out.append((name, clean))
+            taken.add(clean)
+    return out
 
 
 def unit_for_object(object_name: str, unit_names: Iterable[str],
@@ -437,7 +628,8 @@ def export_proxy_glb(context, obj, path: str) -> None:  # pragma: no cover — b
 
 def register_proxy_file(graph, unit_id: str, unit_name: str, path: str,
                         *, migrate: bool = True, digest: Optional[str] = None,
-                        size: Optional[int] = None) -> Dict[str, Any]:  # pragma: no cover — s3dgraphy
+                        size: Optional[int] = None,
+                        code: Optional[str] = "") -> Dict[str, Any]:  # pragma: no cover — s3dgraphy
     """The unit's proxy resource names these bytes: url ``proxies/<unit>.glb``
     and their checksum. A resource with no bytes yet takes them; the same
     bytes change nothing; other bytes make a REVISION (``replace_file``), the
@@ -447,7 +639,10 @@ def register_proxy_file(graph, unit_id: str, unit_name: str, path: str,
     from ..proxy_chain import ensure_unit_proxy, migrate_old_proxies, proxy_url
     if migrate:     # MICRO-PX8 · a batch migrates once (write_proxies), not per proxy
         migrate_old_proxies(graph)
-    got = ensure_unit_proxy(graph, unit_id, unit_name)
+    from ..proxy_chain import graph_code
+    if code == "":
+        code = graph_code(graph)
+    got = ensure_unit_proxy(graph, unit_id, unit_name, code=code)
     rid = got["resource_id"]
     try:
         rid = api.current_revision(graph, rid)
@@ -460,9 +655,16 @@ def register_proxy_file(graph, unit_id: str, unit_name: str, path: str,
         digest = digest if str(digest).startswith("sha256:") else f"sha256:{digest}"
     if size is None:
         size = os.path.getsize(path)
-    url = proxy_url(unit_name)
+    url = proxy_url(unit_name, code)
     old = str(data.get("checksum") or "")
     if old == digest:
+        #: MICRO-PX10 · the same bytes in their new folder (proxies/<code>/):
+        #: the url follows, the digest stays — not a revision
+        if str(data.get("url") or getattr(node, "url", "") or "") != url:
+            data["url"] = url
+            if hasattr(node, "url"):
+                node.url = url
+            return {"resource_id": rid, "state": "moved"}
         return {"resource_id": rid, "state": "unchanged"}
     if not old:
         data.update(url=url, checksum=digest, media_type="model/gltf-binary")
@@ -525,6 +727,8 @@ class ProxyBatch:  # pragma: no cover — bpy
         if where is None:
             raise RuntimeError(no_place_line(context))
         self.graph = graph
+        #: MICRO-PX10 · the proxies go to proxies/<code>/
+        self.code = _code(graph)
         self.targets = list(targets)
         self.index = 0
         self.where = where
@@ -537,6 +741,7 @@ class ProxyBatch:  # pragma: no cover — bpy
         self.blend_saved = bool(bpy.data.filepath) and not bpy.data.is_dirty
         self.started = None
         self.out = {"written": [], "revised": [], "unchanged": [], "skipped": [],
+                    "moved": [], "code": self.code or "",
                     "stamped": 0, "failed": [], "folder": where["proxies"],
                     "stamp_note": "", "files": [], "stopped": False,
                     "total": len(self.targets), "seconds": 0.0}
@@ -619,19 +824,32 @@ class ProxyBatch:  # pragma: no cover — bpy
     # one proxy ----------------------------------------------------------------
     def write_one(self, context, obj, unit: str, unit_id: str) -> None:
         out = self.out
-        path = proxy_file(self.where["proxies"], unit)
+        path = proxy_file(self.where["proxies"], unit, self.code)
         if path is None:
             out["failed"].append(f"{unit}: not a file name")
             return
+        #: MICRO-PX10 · a glb still in the flat proxies/ (written before the
+        #: folders by code: the Basilica's ~1,820) moves under its code the
+        #: first time, with its stamp and hints: the same bytes, the same
+        #: digest — then it is «already there» below
+        flat = proxy_file(self.where["proxies"], unit)
+        if flat != path and not os.path.exists(path) and os.path.isfile(flat):
+            try:
+                if move_proxy_files(flat, path):
+                    out["moved"].append(unit)
+            except OSError as exc:
+                out["failed"].append(f"{unit}: not moved under {self.code}/ ({exc})")
+                return
         try:
             data = self.export_bytes(context, obj)
             digest = sha256_of_bytes(data)
             same = same_bytes_on_disk(path, data)
             if not same:
+                os.makedirs(os.path.dirname(path), exist_ok=True)
                 with open(path, "wb") as fh:
                     fh.write(data)
             reg = register_proxy_file(self.graph, unit_id, unit, path, migrate=False,
-                                      digest=digest, size=len(data))
+                                      digest=digest, size=len(data), code=self.code)
         except Exception as exc:  # noqa: BLE001 — said per proxy
             out["failed"].append(f"{unit}: {exc}")
             return
@@ -641,7 +859,7 @@ class ProxyBatch:  # pragma: no cover — bpy
                              "checksum": digest, "size_bytes": len(data)})
         if reg["state"] == "revised":
             out["revised"].append(unit)
-        elif reg["state"] == "unchanged":
+        elif reg["state"] in ("unchanged", "moved"):
             out["unchanged"].append(unit)
         if same and _stamp_says(path, digest):
             out["skipped"].append(unit)       # the same bytes, their stamp there
@@ -745,6 +963,130 @@ def write_proxies(context, graph, targets) -> Dict[str, Any]:  # pragma: no cove
     return out
 
 
+# ── MICRO-PX10 · the graph's code, changed (rarely, and for serious reasons) ──
+
+CODE_WORDS = ("The graph's code is a name chosen once, and changed only for "
+              "serious reasons.")
+
+
+def set_study_code(graph, code: str) -> Optional[str]:  # pragma: no cover — s3dgraphy
+    """The study's code becomes ``code`` (the user's: no longer a proposal);
+    a graph without a study gets one (``propose_study_code``). The GraphML
+    header's code in memory (``attributes['graph_code']``) follows. → the
+    previous code."""
+    from s3dgraphy import hdto
+    old = hdto.study_code(graph)
+    study = hdto._role_node(graph, "study")
+    if study is None:
+        hdto.propose_study_code(graph)
+        study = hdto._role_node(graph, "study")
+    if study is None:
+        raise RuntimeError("the graph has no study to hold its code")
+    data = hdto._data(study)
+    data["code"] = code
+    data.pop("code_proposed", None)
+    attrs = getattr(graph, "attributes", None)
+    if isinstance(attrs, dict):
+        attrs["graph_code"] = code
+    return old
+
+
+def proxy_urls_of(graph) -> List[str]:  # pragma: no cover — s3dgraphy
+    """The urls of the graph's ``proxy_model`` resources."""
+    out = []
+    for n in graph.nodes:
+        if getattr(n, "node_type", None) != "resource":
+            continue
+        d = n.data if isinstance(getattr(n, "data", None), dict) else {}
+        if d.get("url_type") == "proxy_model":
+            url = d.get("url") or getattr(n, "url", "") or ""
+            if url:
+                out.append(str(url))
+    return out
+
+
+def rewrite_proxy_urls(graph, mapping: Dict[str, str]) -> int:  # pragma: no cover — s3dgraphy
+    """Each ``proxy_model`` resource whose url is a key of ``mapping`` names
+    the value (the digest stays: the same bytes in another folder)."""
+    n_done = 0
+    for n in graph.nodes:
+        if getattr(n, "node_type", None) != "resource":
+            continue
+        d = n.data if isinstance(getattr(n, "data", None), dict) else None
+        if d is None or d.get("url_type") != "proxy_model":
+            continue
+        url = str(d.get("url") or getattr(n, "url", "") or "")
+        if url in mapping:
+            d["url"] = mapping[url]
+            if hasattr(n, "url"):
+                n.url = mapping[url]
+            n_done += 1
+    return n_done
+
+
+def trim_object_names(objects) -> List[tuple]:  # pragma: no cover — bpy
+    """MICRO-PX10 · the objects whose names end (or begin) with a space are
+    renamed without it — a typo (43 ``BSL.xxx `` of the Basilica). A name
+    another object already has is left as it is. → ``[(old, new)]``."""
+    by_name = {o.name: o for o in objects}
+    done = []
+    for old, new in trimmed_names(list(by_name)):
+        obj = by_name[old]
+        obj.name = new
+        if obj.name == new:
+            done.append((old, new))
+        else:                     # Blender gave another name: put it back
+            obj.name = old
+    if done:
+        print(f"[EM names] {len(done)} object name(s) with a space at an end, "
+              f"trimmed: " + ", ".join(repr(o) for o, _n in done[:8])
+              + (" …" if len(done) > 8 else ""))
+    return done
+
+
+def trim_graph_unit_names(graph) -> List[tuple]:  # pragma: no cover — s3dgraphy
+    """MICRO-PX10 · the same for the names of the graph's units (s3Dgraphy's
+    ``names.trim_unit_names`` when the bundled wheel has it, else here)."""
+    try:
+        from s3dgraphy.names import trim_unit_names
+        return [(c["old"], c["new"]) for c in trim_unit_names(graph)["trimmed"]]
+    except ImportError:
+        pass
+    try:
+        from s3dgraphy.nodes.stratigraphic_node import StratigraphicNode
+    except ImportError:
+        return []
+    units = [n for n in graph.nodes if isinstance(n, StratigraphicNode)]
+    done = trimmed_names([n.name for n in units])
+    new_of = dict(done)
+    for n in units:
+        if n.name in new_of:
+            n.name = new_of[n.name]
+    return done
+
+
+def trim_names_here(context, graph, *, when: str) -> Dict[str, int]:  # pragma: no cover — bpy
+    """MICRO-PX10 · at load and at save (``when``): the spaces at the ends of
+    the units' names (the graph and the stratigraphic list) and of the
+    objects' names go, said only in the log. Spaces inside a name stay."""
+    units, objects = [], []
+    try:
+        if graph is not None:
+            units = trim_graph_unit_names(graph)
+            new_of = dict(units)
+            for item in getattr(getattr(context.scene.em_tools, "stratigraphy", None), "units", ()):
+                if item.name in new_of:
+                    item.name = new_of[item.name]
+        objects = trim_object_names(_bpy().data.objects)
+    except Exception as exc:  # noqa: BLE001 — never stops a load or a save
+        print(f"[EM names] trimming skipped at {when}: {exc}")
+    if units:
+        print(f"[EM names] at {when}: {len(units)} unit name(s) with a space at an "
+              f"end, trimmed: " + ", ".join(repr(o) for o, _n in units[:8])
+              + (" …" if len(units) > 8 else ""))
+    return {"units": len(units), "objects": len(objects)}
+
+
 def _operator_classes():  # pragma: no cover — bpy
     bpy = _bpy()
 
@@ -798,7 +1140,13 @@ def _operator_classes():  # pragma: no cover — bpy
             if where is None:
                 col.label(text=no_place_line(context), icon="ERROR")
                 return
-            col.label(text=f"Into {where['proxies']}", icon="FILE_FOLDER")
+            code = _code(graph) if graph is not None else None
+            folder = (os.path.join(where["proxies"], _code_folder(code))
+                      if _code_folder(code) else where["proxies"])
+            col.label(text=f"Into {folder}", icon="FILE_FOLDER")
+            if _code_folder(code):
+                col.label(text=f"(the folder of the graph's code {code}: files still "
+                               f"in proxies/ move there the first time)", icon="INFO")
             col.label(text="A file there already is replaced; its stamp keeps "
                            "the previous one", icon="INFO")
 
@@ -883,7 +1231,12 @@ def _operator_classes():  # pragma: no cover — bpy
                                   f"{out['folder']} in {duration_words(out['seconds'])} · "
                                   f"{len(out['skipped'])} already there, "
                                   f"{len(out['revised'])} revised · "
-                                  f"{out['stamped']} stamped · save the graph")
+                                  + (f"{len(out['moved'])} moved from proxies/ under "
+                                     f"{out['code']}/ · " if out.get("moved") else "")
+                                  + f"{out['stamped']} stamped · save the graph")
+            if out.get("moved"):
+                print(f"[EM proxies] {len(out['moved'])} proxy file(s) moved from the "
+                      f"flat proxies/ under {out['code']}/ (bytes and digests unchanged)")
 
     class EM_OT_proxies_send_to_emstudio(bpy.types.Operator):
         """Write the selected proxies into the project (as «Write proxy
@@ -982,8 +1335,113 @@ def _operator_classes():  # pragma: no cover — bpy
             context.view_layer.objects.active = objs[0]
             return bpy.ops.em.asset_prepare_for_use("INVOKE_DEFAULT", destination="PROJECT")
 
+
+    class EM_OT_graph_code_change(bpy.types.Operator):
+        """Change the graph's code: a name chosen once, changed only for
+        serious reasons. Its proxy folder proxies/<old> becomes
+        proxies/<new> and the objects <old>.<unit> become <new>.<unit>"""
+
+        bl_idname = "em.graph_code_change"
+        bl_label = "Change the graph's code…"
+        bl_options = {"REGISTER", "UNDO"}
+
+        new_code: bpy.props.StringProperty(name="New code")  # type: ignore
+        #: the prefix the objects carry now: the graph's code, or another
+        #: one (the code already changed in EMStudio: only the objects follow)
+        old_prefix: bpy.props.StringProperty(name="Objects now named")  # type: ignore
+
+        @classmethod
+        def poll(cls, context):
+            return _graph(context) is not None
+
+        def invoke(self, context, event):
+            graph = _graph(context)
+            code = _code(graph) or ""
+            self.new_code = code
+            self.old_prefix = code
+            return context.window_manager.invoke_props_dialog(
+                self, width=520, title="Change the graph's code", confirm_text="Change")
+
+        def _plan(self, context, graph):
+            old = _code(graph) or ""
+            new = self.new_code
+            where = folders_here(context)
+            plan = (recode_plan(where["proxies"], old, new, proxy_urls_of(graph))
+                    if where is not None and not valid_code(new) else [])
+            names = renamed_prefix((o.name for o in bpy.data.objects),
+                                   self.old_prefix.strip(), new)
+            clash = sum(1 for o in bpy.data.objects
+                        if self.old_prefix.strip()
+                        and o.name.startswith(self.old_prefix.strip() + ".")) - len(names)
+            return old, plan, names, clash
+
+        def draw(self, context):
+            col = self.layout.column()
+            col.label(text=CODE_WORDS, icon="ERROR")
+            graph = _graph(context)
+            col.prop(self, "new_code")
+            col.prop(self, "old_prefix")
+            why = valid_code(self.new_code)
+            if why:
+                col.label(text=why, icon="CANCEL")
+                return
+            old, plan, names, clash = self._plan(context, graph)
+            col.separator()
+            col.label(text="Changing it does two things, here, if you confirm:")
+            moves = sum(1 for p in plan if p["state"] == "move")
+            taken = sum(1 for p in plan if p["state"] == "taken")
+            col.label(text=f"(a) the proxy files: {moves} move to proxies/{self.new_code}/ "
+                           f"(digests unchanged), {len(plan) - moves - taken} url(s) only"
+                           + (f", {taken} left (a file is already there)" if taken else ""),
+                      icon="FILE_FOLDER")
+            col.label(text=f"(b) the objects: {len(names)} named {self.old_prefix.strip() or '—'}.<unit> "
+                           f"become {self.new_code}.<unit>"
+                           + (f" ({clash} left: the new name is taken)" if clash > 0 else ""),
+                      icon="OBJECT_DATA")
+            col.label(text="Then save the graph (the em.json keeps the code). EMStudio, "
+                           "if it has the file open, reads it at its next load.", icon="INFO")
+
+        def execute(self, context):
+            graph = _graph(context)
+            why = valid_code(self.new_code)
+            if why:
+                self.report({"ERROR"}, why)
+                return {"CANCELLED"}
+            old, plan, names, clash = self._plan(context, graph)
+            done = apply_recode(plan)
+            mapping = {p["url"]: p["new_url"] for p in plan
+                       if p["url"] in done["moved"] or p["url"] in done["missing"]}
+            urls = rewrite_proxy_urls(graph, mapping)
+            for name, target in names:
+                obj = bpy.data.objects.get(name)
+                if obj is not None:
+                    obj.name = target
+            previous = old
+            if self.new_code != old:
+                previous = set_study_code(graph, self.new_code)
+                try:
+                    row = context.scene.em_tools.graphml_files[context.scene.em_tools.active_file_index]
+                    row.graph_code = self.new_code
+                except (AttributeError, IndexError):
+                    pass
+            try:
+                from .. import optimizations
+                optimizations._proxy_name_cache.clear()
+            except Exception:  # noqa: BLE001
+                pass
+            line = (f"graph code {previous or '—'} → {self.new_code}: "
+                    f"{len(done['moved'])} proxy file(s) moved, {urls} url(s) in the graph, "
+                    f"{len(names)} object(s) renamed"
+                    + (f", {len(done['taken'])} left (destination taken)" if done["taken"] else "")
+                    + " · save the graph")
+            print(f"[EM code] {line}")
+            self.report({"INFO"}, line)
+            for area in context.screen.areas if context.screen else ():
+                area.tag_redraw()
+            return {"FINISHED"}
+
     return (EM_OT_proxies_write_files, EM_OT_proxies_send_to_emstudio,
-            EM_OT_container_write_models)
+            EM_OT_container_write_models, EM_OT_graph_code_change)
 
 
 def draw_container_files(layout, context, container) -> None:  # pragma: no cover — bpy

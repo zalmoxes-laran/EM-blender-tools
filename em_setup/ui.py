@@ -700,6 +700,18 @@ class EM_SetupPanel(bpy.types.Panel):
         # the old list stays (empty state, same as before).
         if len(em_tools.graphml_files):
             draw_graph_tree(layout, context, em_tools, warnings=len(_warnings))
+            # MICRO-PX10 · the graph's code, shown and changed with care: it
+            # names the proxies' folder and prefixes the objects
+            if _active is not None and _stato.get("ha_grafo"):
+                try:
+                    from ..graph_code import graph_code_of
+                    from s3dgraphy import get_graph as _gg
+                    _code_now = graph_code_of(_gg(_active.name)) or ""
+                except Exception:  # noqa: BLE001
+                    _code_now = ""
+                code_row = layout.row(align=True)
+                code_row.label(text=f"Code: {_code_now or '— (none)'}", icon="SORTALPHA")
+                code_row.operator("em.graph_code_change", text="Change…", icon="GREASEPENCIL")
         else:
             row = layout.row()
             row.template_list("EMTOOLS_UL_files", "", em_tools, "graphml_files", em_tools, "active_file_index", rows=2)

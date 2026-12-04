@@ -42,7 +42,8 @@ CMD_NAMESPACE = uuid.UUID("6f1f2f4a-3f2a-5c7e-9d1b-4a6c8e2f0b31")
 
 #: The verbs this host will execute. A verb that is not here is refused BY NAME,
 #: which is the difference between "I do not do that" and a silent no-op.
-VERBS = ("create_proxy_for_unit", "import_geometry", "promote_model", "blend_apply")
+VERBS = ("create_proxy_for_unit", "import_geometry", "promote_model", "blend_apply",
+         "graph_code_rename")
 
 
 def make_cmd_id(verb: str, target: str, params: Optional[Dict[str, Any]] = None) -> str:
@@ -511,7 +512,44 @@ def blend_apply(target: str, params: Dict[str, Any], context, graph) -> Dict[str
     return command_blend_apply(target, params, context, graph)
 
 
+def graph_code_rename(target: str, params: Dict[str, Any], context, graph) -> Dict[str, Any]:
+    """MICRO-PX10 · EMStudio changed the graph's code (``params`` ``old``,
+    ``new``) and moved its proxy files: here the objects ``<old>.<unit>``
+    become ``<new>.<unit>``, and Blender's graph takes the code and the urls
+    (no file is moved here: EMStudio did it)."""
+    import bpy  # type: ignore
+    from . import project_files as pf
+    old = str(params.get("old") or "").strip()
+    new = str(params.get("new") or "").strip()
+    why = pf.valid_code(new)
+    if why:
+        return {"ok": False, "error": why}
+    names = pf.renamed_prefix((o.name for o in bpy.data.objects), old, new)
+    for name, to in names:
+        obj = bpy.data.objects.get(name)
+        if obj is not None:
+            obj.name = to
+    mapping = {}
+    for url in pf.proxy_urls_of(graph):
+        parts = url.split("/")
+        if parts[0] == "proxies" and len(parts) == 3 and parts[1] == old:
+            mapping[url] = f"proxies/{new}/{parts[2]}"
+        elif parts[0] == "proxies" and len(parts) == 2:
+            mapping[url] = f"proxies/{new}/{parts[1]}"
+    urls = pf.rewrite_proxy_urls(graph, mapping)
+    pf.set_study_code(graph, new)
+    try:
+        em = context.scene.em_tools
+        em.graphml_files[em.active_file_index].graph_code = new
+    except (AttributeError, IndexError):
+        pass
+    print(f"[EM code] from EMStudio: {old or '—'} → {new}, {len(names)} object(s) renamed, "
+          f"{urls} url(s)")
+    return {"ok": True, "renamed": len(names), "urls": urls}
+
+
 _HANDLERS = {
+    "graph_code_rename": graph_code_rename,
     "create_proxy_for_unit": create_proxy_for_unit,
     "import_geometry": import_geometry,
     "promote_model": promote_model,

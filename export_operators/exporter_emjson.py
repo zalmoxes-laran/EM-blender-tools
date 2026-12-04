@@ -269,6 +269,12 @@ class EM_export_save(bpy.types.Operator):
         # has no file; a GraphML or a graph with no file goes to Save As.
         from ..em_setup.graph_tree import save_origin
         em_tools = context.scene.em_tools
+        # MICRO-PX10 · a space at the end of a name is a typo: it goes (log only)
+        try:
+            from ..sync_manager.project_files import trim_names_here
+            trim_names_here(context, graph, when="save")
+        except Exception as exc:  # noqa: BLE001
+            print(f"[em.json save] names not trimmed: {exc}")
         try:
             ok, message, save_as = save_origin(context, em_tools.active_file_index,
                                                self.georef)

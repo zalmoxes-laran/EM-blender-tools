@@ -217,6 +217,12 @@ class EM_import_emjson(bpy.types.Operator, ImportHelper):
         code = adopt_graph_code(graph)
         if code:
             entry.graph_code = code
+        # MICRO-PX10 · a space at the end of a name is a typo: it goes (log only)
+        try:
+            from ..sync_manager.project_files import trim_names_here
+            trim_names_here(context, graph, when="load")
+        except Exception as exc:  # noqa: BLE001
+            print(f"[em.json import] names not trimmed: {exc}")
         if hasattr(entry, "import_warnings"):
             entry.import_warnings = "\n".join(warnings) if warnings else ""
         # Structured counterpart: the panel groups by `kind` instead of matching
