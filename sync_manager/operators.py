@@ -638,10 +638,16 @@ def emit_op(op: dict):
     # V1 · whatever the caller wrote (`update_node{patch}`, a nested `edge`…),
     # what leaves is `crdt.OPS`, built by the library — for the Sidecar AND the
     # room. The clock is THIS edit's moment, set here by the producer.
+    # MICRO-PT59 (s3Dgraphy#47) · every op leaves stamped — a removal without
+    # a clock is refused by EMStudio (`UNSTAMPED_REMOVAL`), an edge without one
+    # is born there without `created_at` — and stamped to the MILLISECOND, the
+    # clock of an operation (`now_op_iso`, E.D. 12 Oct 2026; EMStudio's
+    # `DocumentStore.emitOp` / `nowOpIso`): at the second, a removal and the
+    # add that undoes it within the same second tie, and the add loses.
     change = {k: v for k, v in op.items() if k != "type"}
     if not change.get("ts"):
-        from s3dgraphy.editorial import now_iso
-        change["ts"] = now_iso()
+        from s3dgraphy.editorial import now_op_iso
+        change["ts"] = now_op_iso()
     try:
         ops = crdt.ops_for_local_change(change, study_language=_study_language())
     except ValueError as exc:
@@ -2106,8 +2112,10 @@ def _rimanda_non_confermati(context, session, plan) -> str:
                 print(f"[room] a waiting edit did not apply here again: {exc}")
         global _pending_repop
         _pending_repop = True
-    from s3dgraphy.editorial import now_iso
-    went = session.resend_unconfirmed(plan or "resume", now_iso())
+    # MICRO-PT59 · re-stamped with an operation's clock, as EMStudio's resync
+    # (`stampForResend(…, nowOpIso())`)
+    from s3dgraphy.editorial import now_op_iso
+    went = session.resend_unconfirmed(plan or "resume", now_op_iso())
     how = ("re-stamped, the room had compacted past our base"
            if plan == "resync" else "as they were")
     return f"{went} waiting edit(s) sent again ({how})"
