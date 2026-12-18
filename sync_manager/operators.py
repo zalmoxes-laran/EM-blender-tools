@@ -528,6 +528,17 @@ def _chi(msg: dict) -> str:
     return str(msg.get("author") or "the other end")
 
 
+#: s3Dgraphy#47 · the words of EMStudio's refusal (`crdt.ts` UNSTAMPED_REMOVAL),
+#: the same on both sides
+UNSTAMPED_REMOVAL = "unstamped removal: stamp it first — nothing was written"
+
+
+def _stamped(op: dict) -> bool:
+    """The op carries a clock (`ts`): the rule of EMStudio's `isStamped`."""
+    from s3dgraphy import crdt
+    return crdt.op_clock(op).stamped
+
+
 def _apply_wire_op(op: dict, context, graph) -> bool:
     """One operation of `crdt.OPS` on the live graph. True when the LISTS must
     be rebuilt (a structural change); a field lands in place."""
@@ -559,6 +570,15 @@ def _apply_wire_op(op: dict, context, graph) -> bool:
             if node is not None:
                 graph.add_node(node, overwrite=True)
                 return True
+        return False
+    if kind in ("remove_node", "remove_edge") and not _stamped(op):
+        # MICRO-PT70 (E.D., 18 Dec 2026) · s3Dgraphy#47 on the receiving end:
+        # a removal without a clock is refused and said, as EMStudio's CRDT
+        # refuses it (`crdt.ts` UNSTAMPED_REMOVAL), never applied to the live
+        # graph. update_field stays as it is (the same rule as #47).
+        what = op.get("id") or op.get("node_id") or (
+            f"{op.get('source')} {op.get('edge_type')} {op.get('target')}")
+        rifiuto(f"{kind} {what}: {UNSTAMPED_REMOVAL}")
         return False
     if kind == "remove_node":
         nid = op.get("id") or op.get("node_id")

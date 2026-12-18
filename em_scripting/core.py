@@ -194,9 +194,19 @@ def inverse(before: Snapshot, after: Snapshot, author: Optional[str] = None):
         if triple not in a_edges:
             d.edges.append({"id": eid, "source": triple[0], "edge_type": triple[1], "target": triple[2]})
     for triple, eid in a_edges.items():
-        # a relation of a node the undo removes goes with it
-        if triple not in b_edges and triple[0] not in gone and triple[2] not in gone:
+        if triple in b_edges:
+            continue
+        if triple[0] not in gone and triple[2] not in gone:
             d.remove_edge(eid)
+        else:
+            # MICRO-PT70 (E.D., 18 Dec 2026) · a relation of a node the undo
+            # removes is removed BY NAME too, before its node: in Blender
+            # `graph.remove_node` would take it along, but in the CRDT a
+            # `remove_node` marks the node and leaves its edges alive (the
+            # invariant of MICRO-FL1) — EMStudio and the room would keep an
+            # edge towards a removed node. As «Sync the scene…» does
+            # (`scene_sync.section_delta_ops`): by id and by its ends.
+            d.remove_edge(eid, source=triple[0], edge_type=triple[1], target=triple[2])
     for nid in born:
         d.remove_node(nid)
     return d

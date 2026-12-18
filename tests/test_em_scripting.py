@@ -297,6 +297,78 @@ def test_every_operation_of_an_act_is_one_the_library_sends():
     assert C.structural(delta)
 
 
+def test_undo_of_a_born_node_removes_its_relations_by_name_before_it():
+    """MICRO-PT70 (E.D., 18 Dec 2026) · the undo of an act that made a node
+    with its relations sends the ``remove_edge`` of those relations (by id and
+    by their ends) BEFORE the ``remove_node``, as «Sync the scene…» does: in a
+    CRDT a ``remove_node`` marks the node and leaves its edges alive
+    (MICRO-FL1), so EMStudio and the room would keep an edge towards a removed
+    node. Measured on s3Dgraphy's CRDT, with the counter-proof."""
+    from s3dgraphy import crdt, dissemination
+    h = host()
+    start = C.snapshot(h.g)
+    with em.write("Born") as tx:
+        tx.add_node("US", "US12")
+        tx.add_edge("US12", "is_after", "US3")
+        tx.add_edge("US2", "is_after", "US12")
+        tx.update("US1", "description", "touched")
+    act = h.rec.calls[0][1]
+    after = C.snapshot(h.g)
+    born = set(after[0]) - set(start[0])
+    assert len(born) == 2                                  # the unit and the act's DTC
+    step, res = h.undo()
+    assert res.ok and step.undone
+    undo = h.rec.calls[1][1]
+    ops = C.wire_ops(undo)
+    kinds = [o["op"] for o in ops]
+    # every relation of a born node goes by name, before the first remove_node
+    of_born = {eid for (src, _t, tgt), eid in after[1].items() if (src in born or tgt in born) and (src, _t, tgt) not in start[1]}
+    assert len(of_born) == 2                              # US12 → US3, US2 → US12
+    removed = [o for o in ops if o["op"] == "remove_edge"]
+    assert {o["id"] for o in removed} >= of_born
+    for o in removed:
+        if o["id"] in of_born:
+            assert o["source"] and o["edge_type"] and o["target"]
+    first_rm_node = kinds.index("remove_node")
+    assert max(i for i, k in enumerate(kinds) if k == "remove_edge") < first_rm_node
+    assert sorted(o["id"] for o in ops if o["op"] == "remove_node") == sorted(born)
+    # Blender: the graph as it was
+    assert C.snapshot(h.g)[1] == start[1]
+
+    # the other side: the act and its undo through s3Dgraphy's CRDT, as a room
+    # or EMStudio apply them (stamped, as emit_op stamps them)
+    def through_crdt(undo_ops):
+        section = {"nodes": [], "edges": []}
+        t = [0]
+
+        def put(o):
+            t[0] += 1
+            stamped = dict(o, ts=f"2026-12-18T20:{t[0] // 60:02d}:{t[0] % 60:02d}.000Z")
+            for wire in crdt.ops_for_local_change(stamped):
+                r = crdt.apply_op_to_section(section, wire)
+                assert r.applied, (wire, r.reason)
+        for nid, payload in start[0].items():
+            put({"op": "add_node", "node": dict(payload, id=nid)})
+        for (src, et, tgt), eid in start[1].items():
+            put({"op": "add_edge", "id": eid, "source": src, "target": tgt, "edge_type": et})
+        for o in C.wire_ops(act):
+            put(o)
+        for o in undo_ops:
+            put(o)
+        gone = {str(n["id"]) for n in section["nodes"] if dissemination.is_removed_node(n)}
+        alive = [e for e in section["edges"] if not dissemination.is_removed_edge(e)]
+        dangling = [(e["source"], e["edge_type"], e["target"]) for e in alive
+                    if str(e["source"]) in gone or str(e["target"]) in gone]
+        return gone, dangling, {(e["source"], e["edge_type"], e["target"]) for e in alive}
+    gone, dangling, alive = through_crdt(ops)
+    assert gone == born
+    assert dangling == []
+    assert alive == set(start[1])
+    # counter-proof: the undo as it was (only the remove_node) leaves them alive
+    _g, dangling_before, _a = through_crdt([o for o in ops if not (o["op"] == "remove_edge" and o["id"] in of_born)])
+    assert len(dangling_before) == len(of_born)
+
+
 # ── the plugins ─────────────────────────────────────────────────────────────
 
 COMMANDS = '''
