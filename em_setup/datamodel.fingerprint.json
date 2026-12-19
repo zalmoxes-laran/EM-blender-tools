@@ -1,19 +1,19 @@
 {
-  "digest": "sha256:4e9db0c5d72445f7cf56b462d00f45fdd195ebd932c62d2ec3994a6ccfb38e5c",
+  "digest": "sha256:b7ce3112aa3a3bbb7b9deb8bd8f4a8b83bf57a2c92ad5a56c509033e6f003b18",
   "versions": {
     "nodes": "1.6.82",
     "node_registry": "1.6.82",
     "connections": "1.6.78",
-    "visual_rules": "1.6.72",
-    "qualia": "1.6.29",
+    "visual_rules": "1.6.73",
+    "qualia": "1.6.30",
     "translations": "1.35"
   },
   "digests": {
     "nodes": "sha256:1b39e8abe0cdde7449bda9419f64b8d7a08f6be2e01289288fd1e88ca26f74d3",
     "node_registry": "sha256:ca7cc39626ca88e2571931d98cd59c9b98f000f5793002e8e74cecb9bfd3b15c",
     "connections": "sha256:133500a0243ee67eb5cc28e9fc19a6656b6a7514339ddcf29e4141512139752a",
-    "visual_rules": "sha256:3a91952175faae9d3f640df609564f231fdb41fc07c967cb7e814e1d74d27ec8",
-    "qualia": "sha256:1ed1d47170fb70c684e2b9815ce2c4d70a1826e7c70896cd07ac0e8241a0d077",
+    "visual_rules": "sha256:d6d55a71b3f2aef97dd9b6e6cfc2191d92e7f14a09abf5694abd71c4d440946b",
+    "qualia": "sha256:ac0ac8cb51ef82b5a165407c370807b6e8b1b76ec24080983bdc7056b5ac118c",
     "translations": "sha256:3f80b7f4a81d2fc941f230a54f5238bbe7929b91eb48d3c272d7e6c0b2ee9560"
   },
   "files": {
@@ -34,13 +34,13 @@
     },
     "visual_rules": {
       "file": "em_visual_rules.json",
-      "digest": "sha256:3a91952175faae9d3f640df609564f231fdb41fc07c967cb7e814e1d74d27ec8",
-      "version": "1.6.72"
+      "digest": "sha256:d6d55a71b3f2aef97dd9b6e6cfc2191d92e7f14a09abf5694abd71c4d440946b",
+      "version": "1.6.73"
     },
     "qualia": {
       "file": "em_qualia_types.json",
-      "digest": "sha256:1ed1d47170fb70c684e2b9815ce2c4d70a1826e7c70896cd07ac0e8241a0d077",
-      "version": "1.6.29"
+      "digest": "sha256:ac0ac8cb51ef82b5a165407c370807b6e8b1b76ec24080983bdc7056b5ac118c",
+      "version": "1.6.30"
     },
     "translations": {
       "file": "datamodel_translations.json",
@@ -48,6 +48,6 @@
       "version": "1.35"
     }
   },
-  "s3dgraphy": "1.6.0.dev204",
+  "s3dgraphy": "1.6.0.dev206",
   "_note": "the datamodel the pinned s3dgraphy wheel carries; written by scripts/rebundle_s3dgraphy.py --fingerprint, checked at startup by em_setup/version_banner.check_datamodel. Never edit by hand."
 }
