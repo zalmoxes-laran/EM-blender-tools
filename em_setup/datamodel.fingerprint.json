@@ -1,20 +1,20 @@
 {
-  "digest": "sha256:0a5bf7f60858d3903a19380a2d4245d338cf6cc19cdcace03e5a49fdd2f9e438",
+  "digest": "sha256:e2e968cd5185fd66715508cee1ab08b8d10f264d83bcdb37dcbe74f7c2065501",
   "versions": {
     "nodes": "1.6.82",
     "node_registry": "1.6.82",
     "connections": "1.6.78",
     "visual_rules": "1.6.74",
-    "qualia": "1.6.31",
-    "translations": "1.36"
+    "qualia": "1.6.32",
+    "translations": "1.37"
   },
   "digests": {
     "nodes": "sha256:1b39e8abe0cdde7449bda9419f64b8d7a08f6be2e01289288fd1e88ca26f74d3",
     "node_registry": "sha256:ca7cc39626ca88e2571931d98cd59c9b98f000f5793002e8e74cecb9bfd3b15c",
     "connections": "sha256:133500a0243ee67eb5cc28e9fc19a6656b6a7514339ddcf29e4141512139752a",
     "visual_rules": "sha256:8fa187022dead9edc23ecce8a26714eed1b8d893094f27679b810ad708856b44",
-    "qualia": "sha256:4bbc731fed36a46d9089b044a9dee333a68eeeb9a987cde5d0e04f6717bc32d0",
-    "translations": "sha256:132f65ec64cb88da07102b689679b469c53314b2cc116d7b9d85c65fa03d2578"
+    "qualia": "sha256:3db58eef3a0f648989cb70fc4daaf4bb61661057a33e8e1fae7ab0351b94e168",
+    "translations": "sha256:5b3a9c4bb770a123f65f9159c12ecc9a963969a562d377de404975dd8cfbbf65"
   },
   "files": {
     "nodes": {
@@ -39,15 +39,15 @@
     },
     "qualia": {
       "file": "em_qualia_types.json",
-      "digest": "sha256:4bbc731fed36a46d9089b044a9dee333a68eeeb9a987cde5d0e04f6717bc32d0",
-      "version": "1.6.31"
+      "digest": "sha256:3db58eef3a0f648989cb70fc4daaf4bb61661057a33e8e1fae7ab0351b94e168",
+      "version": "1.6.32"
     },
     "translations": {
       "file": "datamodel_translations.json",
-      "digest": "sha256:132f65ec64cb88da07102b689679b469c53314b2cc116d7b9d85c65fa03d2578",
-      "version": "1.36"
+      "digest": "sha256:5b3a9c4bb770a123f65f9159c12ecc9a963969a562d377de404975dd8cfbbf65",
+      "version": "1.37"
     }
   },
-  "s3dgraphy": "1.6.0.dev208",
+  "s3dgraphy": "1.6.0.dev210",
   "_note": "the datamodel the pinned s3dgraphy wheel carries; written by scripts/rebundle_s3dgraphy.py --fingerprint, checked at startup by em_setup/version_banner.check_datamodel. Never edit by hand."
 }
