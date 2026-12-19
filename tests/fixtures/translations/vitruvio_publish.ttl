@@ -19,8 +19,7 @@
     rdfs:label "Anon" ;
     dcterms:identifier "anon" .
 
-<https://example.org/em/graph/vitruvio/node/claude> a crm:E39_Actor,
-        prov:SoftwareAgent,
+<https://example.org/em/graph/vitruvio/node/claude> a prov:SoftwareAgent,
         em:AIAuthor,
         em:Author ;
     rdfs:label "Claude" ;
