@@ -27,6 +27,36 @@ if not (EXAMPLES / "esempio-statuaria").is_dir():
     pytest.skip("em-profiles' examples are not beside EM-blender-tools", allow_module_level=True)
 
 
+def _manifest(name):
+    """The example's ``em-extension.toml`` as a dict: the versions the tests
+    expect are read here, never written by hand (MICRO-PT90b — em-profiles
+    renews its examples' versions)."""
+    text = (EXAMPLES / name / "em-extension.toml").read_text(encoding="utf-8")
+    try:
+        import tomllib
+    except ImportError:                      # Python < 3.11
+        try:
+            import tomli as tomllib
+        except ImportError:
+            tomllib = None
+    if tomllib is not None:
+        return tomllib.loads(text)
+    out, here = {}, None                     # the top level and [data]/[code] versions only
+    for line in text.splitlines():
+        s = line.strip()
+        m = re.match(r"^\[(\w+)\]$", s)
+        if m:
+            here = out.setdefault(m.group(1), {})
+            continue
+        if s.startswith("[["):
+            here = {}
+            continue
+        m = re.match(r'^(id|version)\s*=\s*"([^"]*)"', line)
+        if m:
+            (out if here is None else here)[m.group(1)] = m.group(2)
+    return out
+
+
 def _load(name, rel, package=None):
     spec = importlib.util.spec_from_file_location(name, _REPO / rel,
                                                   submodule_search_locations=None)
@@ -228,7 +258,7 @@ def test_a_package_from_the_repository_installs_its_data(lab):
     [row] = C.package_rows()
     assert row.id == "esempio-statuaria" and row.source == "lab" and row.data == "installed"
     [o] = [o for o in R.offers_cached()["offers"] if o.id == "esempio-statuaria"]
-    assert o.installed == "0.1.0" and not o.update and o.same_source
+    assert o.installed == _manifest("esempio-statuaria")["version"] and not o.update and o.same_source
 
 
 def test_a_plugin_for_blender_needs_the_tick_and_its_requirement_comes_first(lab):
@@ -238,7 +268,8 @@ def test_a_plugin_for_blender_needs_the_tick_and_its_requirement_comes_first(lab
     lines = [t for t, _i, _l in C.preview_lines(pv, "en") + R.plan_lines(pv, "en")]
     assert "Code 0.1.0: NOT VERIFIED, from lab" in lines
     assert "Installed first, because it requires them:" in lines
-    assert any(t.startswith("esempio-statuaria 0.1.0 · from lab") or "· from lab" in t for t in lines)
+    stat_v = _manifest("esempio-statuaria")["version"]
+    assert any(t.startswith(f"esempio-statuaria {stat_v} · from lab") or "· from lab" in t for t in lines)
     # nothing is «missing»: the plan installs it first
     assert not (pv.get("requires") or {}).get("missing")
     with pytest.raises(ValueError, match="plugin_needs_trust"):
@@ -251,7 +282,7 @@ def test_a_plugin_for_blender_needs_the_tick_and_its_requirement_comes_first(lab
     assert code["status"] == "installed" and code["path"].startswith("plugins/lab/conta/")
     assert "conta" in C.active_code_ids()
     it = lambda s: I18N.translate(s, I18N.catalogue("it_IT"))
-    assert R.install_lines(ans, "it", it)[0] == "Installato prima: esempio-statuaria 0.1.0 da lab"
+    assert R.install_lines(ans, "it", it)[0] == f"Installato prima: esempio-statuaria {stat_v} da lab"
 
 
 def test_the_tick_answers_for_the_requirements_code_only_when_it_runs_in_blender():

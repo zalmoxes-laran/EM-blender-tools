@@ -10,6 +10,7 @@ are never written.
 import importlib.util
 import json
 import pathlib
+import re
 import shutil
 import sys
 
@@ -40,6 +41,36 @@ need_examples = pytest.mark.skipif(not (EXAMPLES / "esempio-statuaria").is_dir()
 
 STAT = "https://w3id.org/extendedmatrix/profile/esempio-statuaria"
 FASE = f"{STAT}/vocab/fase-superficie/"
+
+
+def _manifest(name):
+    """The example's ``em-extension.toml`` as a dict: the versions the tests
+    expect are read here, never written by hand (MICRO-PT90b — em-profiles
+    renews its examples' versions)."""
+    text = (EXAMPLES / name / "em-extension.toml").read_text(encoding="utf-8")
+    try:
+        import tomllib
+    except ImportError:                      # Python < 3.11
+        try:
+            import tomli as tomllib
+        except ImportError:
+            tomllib = None
+    if tomllib is not None:
+        return tomllib.loads(text)
+    out, here = {}, None                     # the top level and [data]/[code] versions only
+    for line in text.splitlines():
+        s = line.strip()
+        m = re.match(r"^\[(\w+)\]$", s)
+        if m:
+            here = out.setdefault(m.group(1), {})
+            continue
+        if s.startswith("[["):
+            here = {}
+            continue
+        m = re.match(r'^(id|version)\s*=\s*"([^"]*)"', line)
+        if m:
+            (out if here is None else here)[m.group(1)] = m.group(2)
+    return out
 
 
 @pytest.fixture
@@ -97,7 +128,8 @@ def test_a_mixed_package_installs_its_data_and_leaves_the_code_out(machine):
     plan = C.plan_install(pv)
     assert plan == {"action": "data", "code_left_out": True, "code_for_blender": False}
     lines = [t for t, _i, _l in C.preview_lines(pv, "en")]
-    assert any(t.startswith("Data 0.1.0") for t in lines)
+    data_v = _manifest("esempio-statuaria-misto")["data"]["version"]   # the data's own, not the package's
+    assert any(t.startswith(f"Data {data_v}: no code") for t in lines), lines
     assert any("tier A" in t for t in lines)
     assert any("NOT VERIFIED" in t for t in lines)
     assert any("EM Tools installs the data only" in t for t in lines)
@@ -118,7 +150,8 @@ def test_the_confirmation_in_italian(machine):
     pv = C.library()[1].preview(str(src))
     it = I18N.catalogue("it_IT")
     lines = [t for t, _i, _l in C.preview_lines(pv, "it", lambda s: I18N.translate(s, it))]
-    assert any(t.startswith("Dati 0.1.0: nessun codice") for t in lines)
+    data_v = _manifest("esempio-statuaria-misto")["data"]["version"]
+    assert any(t.startswith(f"Dati {data_v}: nessun codice") for t in lines), lines
     assert any("fascia A" in t for t in lines)
     assert any("NON VERIFICATO" in t for t in lines)
 
