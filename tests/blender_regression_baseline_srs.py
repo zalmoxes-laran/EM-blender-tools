@@ -1965,6 +1965,20 @@ def IR_UI_001():
              f"(no HIDE_HEADER): {all('HIDE_HEADER' not in v[4] for v in census.values() if v)}")
 
 
+def _top_of(cls):
+    """MICRO EMT-B (22 Dec 2026) · the documented panels are children of the
+    four workstations of the tab EM: the panel Blender lets you drag at the
+    top level is the workstation that holds them. The path changed, not the
+    requirement: follow `bl_parent_id` up to the top."""
+    seen = 0
+    while getattr(cls, "bl_parent_id", "") and seen < 8:
+        cls = getattr(bpy.types, cls.bl_parent_id, None)
+        seen += 1
+        if cls is None:
+            return None
+    return cls
+
+
 def _arrangeable():
     res = {}
     for doc, idn in DOCUMENTED.items():
@@ -1972,19 +1986,31 @@ def _arrangeable():
         if cls is None:
             res[doc] = "missing"
             continue
-        opts = getattr(cls, "bl_options", set()) or set()
-        res[doc] = {"top_level": not getattr(cls, "bl_parent_id", ""), "hide_header": "HIDE_HEADER" in opts,
-                    "instanced": "INSTANCED" in opts}
+        top = _top_of(cls)
+        opts = (getattr(top, "bl_options", set()) or set()) if top else {"HIDE_HEADER"}
+        res[doc] = {"top_level": top is not None and not getattr(top, "bl_parent_id", ""),
+                    "via": getattr(top, "bl_idname", "?") if top else None,
+                    "hide_header": "HIDE_HEADER" in opts, "instanced": "INSTANCED" in opts}
     return res
+
+
+def _draggable_tops():
+    """The top-level panels of the tab EM with a header (the workstations)."""
+    return sorted(getattr(c, "bl_idname", c.__name__) for c in bpy.types.Panel.__subclasses__()
+                  if getattr(c, "bl_category", "") == "EM" and not getattr(c, "bl_parent_id", "")
+                  and hasattr(bpy.types, getattr(c, "bl_idname", c.__name__))
+                  and "HIDE_HEADER" not in (getattr(c, "bl_options", set()) or set()))
 
 
 @case
 def NFR_USA_002():
     res = _arrangeable()
     top = [d for d, v in res.items() if isinstance(v, dict) and v["top_level"] and not v["hide_header"]]
-    ok = len(top) >= 2
+    tops = _draggable_tops()
+    ok = len(top) == len(DOCUMENTED) and len(tops) >= 2
     return R("PASSA" if ok else "NON PASSA", "H",
-             f"panels Blender can drag (top level, with header, not instanced): {top}; all: {res}. "
+             f"documented panels reaching the top level through a draggable panel (with header, not "
+             f"instanced): {top}; the draggable top-level panels of EM: {tops}; all: {res}. "
              f"The drag itself is Blender's panel behaviour and is not simulated here")
 
 
@@ -1992,8 +2018,9 @@ def NFR_USA_002():
 def IR_UI_003():
     res = _arrangeable()
     top = [d for d, v in res.items() if isinstance(v, dict) and v["top_level"] and not v["hide_header"]]
-    return R("PASSA" if len(top) >= 2 else "NON PASSA", "H",
-             f"same structural proof as NFR_USA_002: {top}")
+    tops = _draggable_tops()
+    return R("PASSA" if len(top) == len(DOCUMENTED) and len(tops) >= 2 else "NON PASSA", "H",
+             f"same structural proof as NFR_USA_002: {top} through {tops}")
 
 
 @case

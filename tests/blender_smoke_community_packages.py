@@ -11,8 +11,8 @@ real ~/.s3dgraphy is written::
 Installs esempio-statuaria-misto from disk (data only), draws the
 Preferences box and the Visual Manager box on a recording layout, places the
 face's canonical points and an infill surface with s3Dgraphy (as EMStudio
-does), applies the package's colour scheme, takes a Proxy Box point from the
-graph, shows the readings (the surface among them), makes an areale from the
+does), applies the package's colour scheme, checks that the retired Proxy Box
+bridge is gone (EMT-B; its settings stay registered), shows the readings (the surface among them), makes an areale from the
 graph surface on a plane RM, computes the package's measures, removes the
 package (vocabularies stay), and reads two sentences in Italian.
 """
@@ -39,7 +39,7 @@ for env in ("S3DGRAPHY_PROFILES_DIR", "S3DGRAPHY_EXTENSIONS_DIR", "S3DGRAPHY_PLU
 SRC = os.environ["PL12_SRC"]
 
 pkg = next((n.rsplit(".", 1)[0] for n in list(sys.modules)
-            if n.startswith("bl_ext.") and n.endswith(".graph_updaters")), None)
+            if n.startswith("bl_ext.") and n.endswith(".em_header_menu")), None)
 if not check("addon loaded", pkg is not None and hasattr(bpy.ops.empkg, "confirm_install")):
     sys.exit(1)
 core = importlib.import_module(pkg + ".community_packages.core")
@@ -128,13 +128,13 @@ vals = {v.value: tuple(v.color) for v in scene.property_values}
 check("the package's scheme applied", r == {"FINISHED"} and scene.selected_property == "Fase della superficie"
       and "integrazione" in vals and vals["integrazione"][:3] != (0.5, 0.5, 0.5), str(vals)[:200])
 
-# ── Proxy Box: a point from the graph ───────────────────────────────────────
-nasion = next(p for p in core.measured_points(g, ov) if p.landmark.get("point") == "nasion")
-r = bpy.ops.empkg.proxybox_point_from_graph(point_index=3, extractor=nasion.extractor_id)
-pt = scene.em_tools.proxy_box.points[3]
-check("Proxy Box point read from the chain", r == {"FINISHED"} and pt.is_recorded
-      and pt.graph_extractor_id == nasion.extractor_id
-      and all(abs(a - b) < 1e-6 for a, b in zip(pt.position, (0.0, 0.1, 0.0))), str(tuple(pt.position)))
+# ── Proxy Box: a point from the graph — RETIRED (MICRO EMT-B, 22 Dec 2026) ──
+# The bridge `empkg.proxybox_point_from_graph` left with the Proxy Box
+# (`_dead_code/`); the box is made in EMStudio. Measured: it is not registered.
+check("the Proxy Box bridge is retired (not registered)",
+      "proxybox_point_from_graph" not in dir(bpy.ops.empkg)
+      and not hasattr(scene.em_tools.proxy_box, "nonexistent")
+      and hasattr(scene.em_tools, "proxy_box"))
 
 # ── readings: the surface is drawn ──────────────────────────────────────────
 r = bpy.ops.em.show_readings()

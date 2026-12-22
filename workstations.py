@@ -79,7 +79,7 @@ def _subtitle(layout, text):
 
 class EM_PT_ws_graph_time(bpy.types.Panel):
     """Look at the graph while you model"""
-    bl_idname = GRAPH_TIME
+    bl_idname = "EM_PT_ws_graph_time"
     bl_label = "Graph & Time"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
@@ -96,7 +96,7 @@ class EM_PT_ws_graph_time(bpy.types.Panel):
 
 class EM_PT_ws_model_workshop(bpy.types.Panel):
     """The source-based representation model"""
-    bl_idname = MODEL_WORKSHOP
+    bl_idname = "EM_PT_ws_model_workshop"
     bl_label = "Model Workshop"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
@@ -113,7 +113,7 @@ class EM_PT_ws_model_workshop(bpy.types.Panel):
 
 class EM_PT_ws_refinement(bpy.types.Panel):
     """What only Blender does well"""
-    bl_idname = REFINEMENT
+    bl_idname = "EM_PT_ws_refinement"
     bl_label = "Refinement"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
@@ -153,7 +153,7 @@ class EM_PT_retired_in_refinement(bpy.types.Panel):
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
     bl_category = "EM"
-    bl_parent_id = REFINEMENT
+    bl_parent_id = "EM_PT_ws_refinement"
     bl_order = 9
 
     def draw_header(self, context):
@@ -217,7 +217,7 @@ def _draw_exports(layout, context):
 
 class EM_PT_ws_delivery(bpy.types.Panel):
     """To EMStudio, the room, Heriverse"""
-    bl_idname = DELIVERY
+    bl_idname = "EM_PT_ws_delivery"
     bl_label = "Delivery"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"

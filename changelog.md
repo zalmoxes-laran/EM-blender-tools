@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed — One tab, four workstations (MICRO EMT-B, 22 December 2026)
+- One sidebar tab «EM» with four workstations: Graph & Time, Model Workshop, Refinement, Delivery (Italian: «Il grafo e il tempo», «L'officina del modello», «La rifinitura», «L'uscita»); today's panels are their children; only Graph & Time opens by default.
+- The tab «EM Scene» is gone: its panels are children of the workstations; the empty Contents container (`scene_spaces.py`) moved to `_dead_code`.
+- Delivery gathers the publication deck, «Write proxy files…» / «Send to EMStudio», the room commands and the exports menu; the two proxy buttons left the Stratigraphy toolbar.
+- Import ends with a note: GraphML is deprecated, better imported from EMStudio (a `.graphml` path still loads).
+- Conflict Resolution is no longer a panel: a warning box at the top of the EM Data Tree, drawn only while a merge or an epoch conflict waits.
+- Retired tools registry (`retired_tools.py`): what left EM Tools, where it went in EMStudio, the box «Now in EMStudio» and the disabled poll message, EN/IT.
+- Shelf disabled: the panel shows only the box «Now in EMStudio»; its operators stay registered with a poll that says where the tool went; its properties stay until 1.7.
+- Proxy projection panel is registered again (it never reached the sidebar) and marked «experimental» in Model Workshop.
+
+### Removed — Proxy Box, Surface Areas and dead operators (MICRO EMT-B, 22 December 2026)
+- Proxy Box and Surface Areas moved to `_dead_code`; Refinement shows for one release a box «Now in EMStudio» with the texts of PX4 §C.1 and «Open in EMStudio».
+- The areale engine lives in `areale_engine/` (strategies, contour builder, post-processing, ring) and still serves the bridge `empkg.areale_from_graph`.
+- The bridge `empkg.proxybox_point_from_graph` is retired (kept in `_dead_code/community_packages`).
+- `_next_shared_us_number` moved to `us_helpers.py`; the property groups of Proxy Box and Surface Areas stay registered (`proxy_box_settings.py`, `areale_engine/settings.py`).
+- The 11 dead operators of PX4 §B.3 moved to `_dead_code` (graph2geometry, EMdb excel, update graph, save template, debug connections, proxy colours, property benchmark, Google credentials).
+
+### Tests — MICRO EMT-B
+- `test_ux_panels_layout.py` follows the four workstations; new `test_retired_tools.py` and `test_areale_engine.py` (engine without Blender); the baseline acceptance test reaches the panels through their workstation; the smokes check the add-on by `em_header_menu`.
+
 ### Fixed — The defects of the baseline acceptance test (MICRO EMT-A2, 22 December 2026)
 - D1 · `EM (csv)` US/USV: the «Type» column holds the unit's node type, no longer the (empty) shape.
 - D2 · `EM (csv)` «Only elements with proxies»: exports the units that have a proxy in the scene (the 1.6 «in scene» icon is `LINKED`).

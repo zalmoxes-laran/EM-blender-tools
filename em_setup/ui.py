@@ -1555,7 +1555,6 @@ def _draw_graphml_deprecated(layout):
     sub.scale_y = 0.8
     sub.label(text="A .graphml as a graph's Path still loads (+ Add graph, Load)")
     sub.label(text="and becomes an em.json")
-    box.operator("em.open_in_emstudio", text="Open in EMStudio", icon='WINDOW')
 
 
 class AUXILIARY_MT_context_menu(bpy.types.Menu):

@@ -105,65 +105,119 @@ def test_LA_TAB_EM_SHELF_NON_ESISTE_PIU():
     assert orfani == {}, orfani
 
 
-def test_LE_VERSIONI_E_I_LOD_SONO_IN_EM_SCENE():
-    """U6 · Asset versions (le versioni e il cambio di LOD, U1) è il 3D: EM
-    Scene. La sua classe nasce dentro una funzione, che lo scanner dei
-    pannelli non legge: si guarda il sorgente."""
+def test_LE_VERSIONI_E_I_LOD_SONO_NELL_OFFICINA():
+    """U6 · Asset versions (le versioni e il cambio di LOD, U1) è il 3D. EMT-B
+    (E.D. 22 dic 2026): nella postazione Model Workshop, seconda dopo l'RM. La
+    sua classe nasce dentro una funzione, che lo scanner dei pannelli non
+    legge: si guarda il sorgente."""
     src = (_REPO / "sync_manager" / "asset_versions.py").read_text()
-    m = re.search(r'bl_label = "Asset versions".*?bl_category = "([^"]+)"', src, re.S)
-    assert m and m.group(1) == "EM Scene", m and m.group(1)
+    m = re.search(r'bl_label = "Asset versions".*?bl_category = "([^"]+)"\s*'
+                  r'bl_parent_id = "([^"]+)".*?bl_order = (\d+)', src, re.S)
+    assert m and m.groups() == ("EM", "EM_PT_ws_model_workshop", "2"), m and m.groups()
 
 
-def test_E_LE_TAB_SONO_ESATTAMENTE_DUE():
-    """T1 (E.D., 5 ottobre 2026): «una tab intera per la connessione è troppo».
-    «EM», lo studio in questa scena, con in testa «Where you work»; «EM
-    Scene», il 3D. «EM Room» (era EM Bridge) è andata in pensione: gli export
-    sono dialoghi di EM ▸ Export, Tapestry è un add-on a sé (E3)."""
+def test_E_LA_TAB_E_UNA_SOLA():
+    """EMT-B (E.D., 22 dic 2026): «una sola scheda EM con quattro pannelli».
+    Prima erano due (T1, 5 ott 2026: «EM» ed «EM Scene»); «EM Scene» sparisce
+    perché tutto il suo contenuto passa in «EM»."""
     cat = {p["categoria"] for p in PANNELLI.values() if p["categoria"]}
-    assert cat == {"EM", "EM Scene"}, sorted(cat)
+    assert cat == {"EM"}, sorted(cat)
 
 
-def test_OGNI_PANNELLO_DICHIARA_LA_SUA_TAB():
-    """Nessun pannello senza `bl_category`: l'ordine non deve più dipendere
-    dall'ordine di registrazione, ed è la ragione del riordino."""
-    muti = {n: p["file"] for n, p in PANNELLI.items()
-            if not p["categoria"] and not p["parent"]}
-    assert muti == {}, muti
+#: EMT-B · le quattro postazioni, nell'ordine (idname, label)
+POSTAZIONI = (("EM_PT_ws_graph_time", "Graph & Time"),
+              ("EM_PT_ws_model_workshop", "Model Workshop"),
+              ("EM_PT_ws_refinement", "Refinement"),
+              ("EM_PT_ws_delivery", "Delivery"))
+
+#: EMT-B · ogni pannello vivo → la sua postazione, nell'ordine del MICRO
+FIGLI = {
+    "EM_PT_ws_graph_time": ["EM_SetupPanel", "VIEW3D_PT_ToolsPanel", "VIEW3D_PT_BasePanel",
+                            "CF_PT_CronoFilterPanel", "VIEW3D_PT_activity_manager",
+                            "VIEW3D_PT_ParadataPanel", "VIEW3D_PT_visual_panel",
+                            "VIEW3D_PT_EM_GraphInfo"],
+    "EM_PT_ws_model_workshop": ["VIEW3D_PT_RM_Manager", "VIEW3D_PT_proxy_projection_panel",
+                                "EM_PT_resources", "EM_PT_project_storage", "EM_PT_georef",
+                                "EM_PT_shelf"],
+    "EM_PT_ws_refinement": ["VIEW3D_PT_proxy_offset", "VIEW3D_PT_RMDoc_Manager",
+                            "VIEW3D_PT_Anastylosis_Manager", "VIEW3D_PT_3DDocumentManager",
+                            "EM_PT_retired_in_refinement"],
+    "EM_PT_ws_delivery": ["VIEW3D_PT_em_publication_deck"],
+}
 
 
-@pytest.mark.parametrize("classe,categoria", [
-    # EM · il grafo e come lo guardi
-    ("EM_SetupPanel", "EM"),
-    ("VIEW3D_PT_EM_GraphInfo", "EM"),
-    ("VIEW3D_PT_ToolsPanel", "EM"),
-    ("VIEW3D_PT_BasePanel", "EM"),
-    ("CF_PT_CronoFilterPanel", "EM"),
-    ("VIEW3D_PT_activity_manager", "EM"),
-    ("VIEW3D_PT_ParadataPanel", "EM"),
-    ("VIEW3D_PT_visual_panel", "EM"),
-    ("VIEW3D_PT_proxy_projection_panel", "EM"),
-    ("EMTOOLS_PT_conflict_resolution", "EM"),
-    # EM Scene · ciò che ha un corpo
-    ("VIEW3D_PT_3DDocumentManager", "EM Scene"),
-    ("VIEW3D_PT_RM_Manager", "EM Scene"),
-    ("VIEW3D_PT_Anastylosis_Manager", "EM Scene"),
-    ("VIEW3D_PT_RMDoc_Manager", "EM Scene"),
-    ("EM_PT_resources", "EM Scene"),
-    ("EM_PT_shelf", "EM Scene"),
-    ("EM_PT_proxy_surface_tools", "EM Scene"),
-    ("PROXYBOX_PT_main_panel", "EM Scene"),
-    ("VIEW3D_PT_SurfaceAreale", "EM Scene"),
-    ("VIEW3D_PT_proxy_offset", "EM Scene"),
-    ("EM_PT_georef", "EM Scene"),
-    # T1 · il Deck nel 3D, dopo Files. Gli export non sono più pannelli
-    # (EM ▸ Export), EM Server è in _dead_code (D1). MICRO-EMTOOLS-PANNELLO ·
-    # «Where you work» non è più un pannello: la prima riga dell'EM Data Tree
-    ("EM_SetupPanel", "EM"),
-    ("VIEW3D_PT_em_publication_deck", "EM Scene"),
+def test_LE_QUATTRO_POSTAZIONI_nell_ordine_e_solo_Graph_and_Time_aperta():
+    top = {n: p for n, p in PANNELLI.items() if not p["parent"]}
+    assert sorted(top, key=lambda n: int(top[n]["order"])) == [i for i, _ in POSTAZIONI], top
+    for idn, label in POSTAZIONI:
+        assert PANNELLI[idn]["label"] == label, (idn, PANNELLI[idn])
+    src = (_REPO / "workstations.py").read_text()
+    for idn, _ in POSTAZIONI:
+        i = src.index(f"class {idn}(")
+        corpo = src[i:src.index("\nclass ", i + 10) if "\nclass " in src[i + 10:] else len(src)]
+        chiusa = "bl_options = {\"DEFAULT_CLOSED\"}" in corpo
+        assert chiusa == (idn != "EM_PT_ws_graph_time"), idn
+
+
+def test_OGNI_PANNELLO_VIVO_E_FIGLIO_DELLA_POSTAZIONE_GIUSTA_nell_ordine():
+    for ws, figli in FIGLI.items():
+        k = {n: int(p["order"]) for n, p in PANNELLI.items() if p["parent"] == ws}
+        assert sorted(k, key=k.get) == figli, (ws, sorted(k, key=k.get))
+    #: Asset versions nasce in una funzione: la prova sopra lo guarda
+    #: nel sorgente, ed è il secondo dell'officina (fra RM e proiezione)
+    assert int(PANNELLI["VIEW3D_PT_RM_Manager"]["order"]) < 2 < \
+        int(PANNELLI["VIEW3D_PT_proxy_projection_panel"]["order"])
+
+
+def test_LE_POSTAZIONI_PARLANO_ITALIANO_dal_sistema_di_traduzione():
+    src = (_REPO / "workstations.py").read_text()
+    for it in ("Il grafo e il tempo", "L'officina del modello", "La rifinitura", "L'uscita"):
+        assert f'"{it}"' in src, it
+    assert "bpy.app.translations.register(__name__, blender_dict())" in src
+
+
+def test_LA_DELIVERY_ridisegna_comandi_che_esistono():
+    """Nessun operatore nuovo: consegna dei proxy, la stanza, gli export."""
+    src = _codice((_REPO / "workstations.py").read_text())
+    for op in ("em.proxies_write_files", "em.proxies_send_to_emstudio",
+               "draw_place_commands", "draw_mode_row", 'menu_contents("EM_MT_export")'):
+        assert op in src, op
+    #: …e la barra della Stratigrafia non li ripete più
+    strat = _codice((_REPO / "stratigraphy_manager" / "ui.py").read_text())
+    assert "em.proxies_write_files" not in strat
+    assert "em.proxies_send_to_emstudio" not in strat
+
+
+def test_GRAPHML_RESTA_IN_IMPORT_IN_FONDO_segnato_deprecato():
+    i = SETUP.index("class VIEW3D_PT_em_import")
+    corpo = SETUP[i:SETUP.index("\ndef _draw_graphml_deprecated", i)]
+    assert corpo.rstrip().splitlines()[-1].strip() == "_draw_graphml_deprecated(layout)", \
+        "in fondo a Import"
+    assert "GraphML: deprecated — better imported from EMStudio" in SETUP
+
+
+def test_CONFLICT_RESOLUTION_E_UN_AVVISO_NEL_DATA_TREE_non_un_pannello():
+    assert "EMTOOLS_PT_conflict_resolution" not in PANNELLI
+    src = (_REPO / "operators" / "merge_conflict_ui.py").read_text()
+    assert "class ConflictWarning:" in src
+    assert "class EMTOOLS_PT_conflict_resolution" not in src
+    assert "ConflictWarning.draw_if_any(layout, context)" in _codice(_data_tree())
+    #: …disegnato solo quando c'è un conflitto
+    i = src.index("def draw_if_any")
+    assert "if not cls.active(context):" in src[i:i + 300]
+    #: …con gli stessi comandi di prima
+    for op in ("em.resolve_conflict", "em.resolve_all_conflicts", "em.apply_merge",
+               "em.cancel_merge"):
+        assert op in src, op
+
+
+@pytest.mark.parametrize("classe,postazione", [
+    (figlio, ws) for ws, figli in FIGLI.items() for figlio in figli
 ])
-def test_OGNI_PANNELLO_E_DOVE_IL_PROMPT_DICE(classe, categoria):
+def test_OGNI_PANNELLO_E_DOVE_IL_PROMPT_DICE(classe, postazione):
     assert classe in PANNELLI, f"{classe} non esiste più: sparito nel trasloco?"
-    assert PANNELLI[classe]["categoria"] == categoria, PANNELLI[classe]
+    assert PANNELLI[classe]["categoria"] == "EM", PANNELLI[classe]
+    assert PANNELLI[classe]["parent"] == postazione, PANNELLI[classe]
 
 
 def test_NESSUN_PANNELLO_E_SPARITO_NEL_TRASLOCO():
@@ -197,24 +251,36 @@ def test_NESSUN_PANNELLO_E_SPARITO_NEL_TRASLOCO():
     (`VIEW3D_PT_em_sync`) diventa la prima riga dell'EM Data Tree, e i tre
     figli Import from tables / Re-import a table / Auxiliary files diventano
     UN figlio, «Import» (`VIEW3D_PT_em_import`): 32 − 1 − 3 + 1 = 29.
+    MICRO EMT-B (E.D., 22 dic 2026): una scheda e quattro postazioni. Via le
+    due teste di EM Scene (Contents, Space: −2), il contenitore «Proxy &
+    surface tools» (−1), Proxy Box (−1), Surface Areas con le sue Settings
+    (−2), Conflict Resolution, ora un avviso nel Data Tree (−1); dentro le
+    quattro postazioni (+4) e il riquadro «Now in EMStudio» della Refinement
+    (+1): 29 − 7 + 5 = 27.
+    Il registro dei ritirati (`retired_tools.REGISTRY`) è l'ECCEZIONE
+    DICHIARATA di questa prova: un pannello che manca deve essere un ritirato
+    «removed», o non c'è perché il trasloco l'ha perso.
     Nessuno via per sbaglio — verificato contandoli, non stimandoli.
     """
-    assert len(PANNELLI) == 29, sorted(PANNELLI)
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("_rt_ux", _REPO / "retired_tools.py")
+    rt = importlib.util.module_from_spec(spec)
+    import sys
+    sys.modules["_rt_ux"] = rt  # a dataclass wants its module registered
+    spec.loader.exec_module(rt)
+    tolti = {p for r in rt.REGISTRY if r.state == rt.REMOVED for p in r.panels}
+    assert tolti == {"PROXYBOX_PT_main_panel", "VIEW3D_PT_SurfaceAreale",
+                     "VIEW3D_PT_SurfaceAreale_Settings"}, tolti
+    assert not (tolti & set(PANNELLI)), "un ritirato «removed» è ancora un pannello"
+    #: i disabilitati restano pannelli: solo il riquadro
+    for r in rt.REGISTRY:
+        if r.state == rt.DISABLED:
+            assert set(r.panels) <= set(PANNELLI), r.panels
+    assert len(PANNELLI) == 27, sorted(PANNELLI)
     assert "VIEW3D_PT_em_sync" not in PANNELLI
-    # P3 · the two heads of EM Scene (EMStudio's Contents and Space) and P2 ·
-    # Graph info as a sub-panel: 28 + 3 = 31
-    assert PANNELLI["EM_PT_scene_contents"]["label"] == "Contents"
-    assert PANNELLI["EM_PT_scene_space"]["label"] == "Space"
-    for child in ("EM_PT_resources", "EM_PT_project_storage", "EM_PT_shelf",
-                  "VIEW3D_PT_3DDocumentManager"):
-        assert PANNELLI[child]["parent"] == "EM_PT_scene_contents", child
-    for child in ("VIEW3D_PT_RM_Manager", "VIEW3D_PT_RMDoc_Manager",
-                  "VIEW3D_PT_Anastylosis_Manager", "EM_PT_proxy_surface_tools",
-                  "EM_PT_georef"):
-        assert PANNELLI[child]["parent"] == "EM_PT_scene_space", child
-    assert PANNELLI["VIEW3D_PT_em_publication_deck"]["parent"] == ""
-    assert int(PANNELLI["VIEW3D_PT_em_publication_deck"]["order"]) > \
-        int(PANNELLI["EM_PT_scene_space"]["order"]), "the Deck is the last step"
+    for gone in ("EM_PT_scene_contents", "EM_PT_scene_space", "EM_PT_proxy_surface_tools",
+                 "EMTOOLS_PT_conflict_resolution"):
+        assert gone not in PANNELLI, gone
     for gone in ("VIEW3D_PT_ExportPanel", "EM_PT_ExportPanel", "VIEW3D_PT_ServerPanel"):
         assert gone not in PANNELLI, gone
     assert "TAPESTRY_PT_main_panel" not in PANNELLI
@@ -227,42 +293,55 @@ def test_NESSUN_PANNELLO_E_SPARITO_NEL_TRASLOCO():
     assert "VIEW3D_PT_EM_Overview" not in PANNELLI
 
 
-# ═══ A1 · IL CONTENITORE DEGLI STRUMENTI ═════════════════════════════════════
+# ═══ A1 · GLI STRUMENTI DI DISEGNO: CHE COSA RESTA ═════════════════════════
 
-def test_PROXY_E_SURFACE_TOOLS_e_un_contenitore_con_TRE_figli():
-    assert "EM_PT_proxy_surface_tools" in PANNELLI
-    cont = PANNELLI["EM_PT_proxy_surface_tools"]
-    assert cont["label"] == "Proxy & surface tools"
-    assert cont["categoria"] == "EM Scene"
-    # P3 (6 Oct 2026) · in EMStudio's Space, with the models it draws on
-    assert cont["parent"] == "EM_PT_scene_space", cont
-
-    figli = {n for n, p in PANNELLI.items()
-             if p["parent"] == "EM_PT_proxy_surface_tools"}
-    assert figli == {"PROXYBOX_PT_main_panel", "VIEW3D_PT_SurfaceAreale",
-                     "VIEW3D_PT_proxy_offset"}, figli
+def test_IL_CONTENITORE_DEGLI_STRUMENTI_NON_C_E_PIU_e_i_ritirati_sono_un_riquadro():
+    """EMT-B · Proxy Box e Surface Areas sono tolti (E.D.: «puoi già
+    toglierli»): il contenitore teneva solo Offset proxy, ed è in _dead_code.
+    Al loro posto, per un rilascio, il riquadro «Now in EMStudio» nella
+    Refinement, che disegna SOLO i riquadri del registro (più la riga del
+    ponte degli areali, l'unica strada per cui un areale di EMStudio torna)."""
+    assert "EM_PT_proxy_surface_tools" not in PANNELLI
+    assert (_REPO / "_dead_code" / "proxy_surface_tools.py").exists()
+    p = PANNELLI["EM_PT_retired_in_refinement"]
+    assert p["parent"] == "EM_PT_ws_refinement" and p["label"] == "Now in EMStudio"
+    src = (_REPO / "workstations.py").read_text()
+    i = src.index("class EM_PT_retired_in_refinement")
+    corpo = _codice(src[i:src.index("\ndef ", i)])
+    assert "rt.draw_box(self.layout, r)" in corpo
+    assert corpo.count(".operator(") == 0, "il riquadro non chiama operatori da sé"
 
 
 def test_OFFSET_PROXY_E_UNO_STRUMENTO_NON_UNA_LENTE():
     """La regola: sposta geometria, quindi è uno strumento. Il Visual Manager
     è la lente — colora proprietà del grafo — e colorare non è questo. (U2:
-    «Offset proxy» prende il posto del gonfiaggio, ora in _dead_code.)"""
-    assert PANNELLI["VIEW3D_PT_proxy_offset"]["parent"] == \
-        "EM_PT_proxy_surface_tools"
+    «Offset proxy» prende il posto del gonfiaggio, ora in _dead_code.) EMT-B:
+    nella Refinement, il primo."""
+    assert PANNELLI["VIEW3D_PT_proxy_offset"]["parent"] == "EM_PT_ws_refinement"
+    assert PANNELLI["VIEW3D_PT_proxy_offset"]["order"] == "1"
     assert "VIEW3D_PT_ProxyInflatePanel" not in PANNELLI
 
 
-def test_MA_LA_PROIEZIONE_RESTA_FIGLIA_DEL_VISUAL_MANAGER():
-    """L'altra metà della stessa regola: proietta COLORI e non fa geometria,
-    quindi resta con la lente."""
-    assert PANNELLI["VIEW3D_PT_proxy_projection_panel"]["parent"] == \
-        "VIEW3D_PT_visual_panel"
+def test_LA_PROIEZIONE_E_NELL_OFFICINA_segnata_sperimentale():
+    """EMT-B (domanda 10 del bozzetto): la proiezione dei proxy sull'RM resta,
+    nell'officina, con la parola «experimental» a destra del titolo (l'icona
+    resta a sinistra). Misurato il 22 dic: il pannello non era registrato da
+    nessuno; ora lo registra il suo pacchetto, e il poll lo mostra solo con
+    le funzioni sperimentali accese."""
+    p = PANNELLI["VIEW3D_PT_proxy_projection_panel"]
+    assert p["parent"] == "EM_PT_ws_model_workshop", p
+    src = (_REPO / "proxy_to_rm_projection" / "ui.py").read_text()
+    i = src.index("def draw_header_preset")
+    assert 'label(text="experimental")' in src[i:i + 300]
+    init = (_REPO / "proxy_to_rm_projection" / "__init__.py").read_text()
+    assert "bpy.utils.register_class(VIEW3D_PT_proxy_projection_panel)" in init
 
 
 def test_E_IL_VISUAL_MANAGER_RESTA_NEL_TAB_EM():
     """Non per abitudine: colora proprietà del grafo, non oggetti — la mesh è
     la superficie su cui il grafo si rende visibile."""
     assert PANNELLI["VIEW3D_PT_visual_panel"]["categoria"] == "EM"
+    assert PANNELLI["VIEW3D_PT_visual_panel"]["parent"] == "EM_PT_ws_graph_time"
 
 
 def test_E_CRONOFILTER_E_ADIACENTE_A_EPOCHS():
@@ -272,21 +351,11 @@ def test_E_CRONOFILTER_E_ADIACENTE_A_EPOCHS():
         int(PANNELLI["VIEW3D_PT_BasePanel"]["order"]) + 1
 
 
-def test_E_IL_DOCUMENT_MANAGER_E_PRIMO_in_EM_Scene():
-    """P3 (6 Oct 2026) · EM Scene follows EMStudio's spaces: Contents first
-    (Storage, Shelf, Document Manager), then Space (RM first, its versions
-    next), then the Publication Deck, the last step."""
-    top = {n: int(p["order"]) for n, p in PANNELLI.items()
-           if p["categoria"] == "EM Scene" and p["order"] and not p["parent"]}
-    assert sorted(top, key=top.get) == ["EM_PT_scene_contents", "EM_PT_scene_space",
-                                        "VIEW3D_PT_em_publication_deck"], top
-
-    def kids(parent):
-        k = {n: int(p["order"]) for n, p in PANNELLI.items() if p["parent"] == parent}
-        return sorted(k, key=k.get)
-    assert kids("EM_PT_scene_contents") == ["EM_PT_resources", "EM_PT_project_storage",
-                                            "EM_PT_shelf", "VIEW3D_PT_3DDocumentManager"]
-    assert kids("EM_PT_scene_space")[:1] == ["VIEW3D_PT_RM_Manager"]
+def test_IL_DOCUMENT_MANAGER_E_NELLA_RIFINITURA_cosi_com_e():
+    """EMT-B (domanda 7: «adesso così com'è; in una seconda mandata lo
+    semplifichiamo»): nella Refinement, dopo RMDoc e Anastilosi, intero."""
+    p = PANNELLI["VIEW3D_PT_3DDocumentManager"]
+    assert p["parent"] == "EM_PT_ws_refinement" and p["order"] == "4", p
 
 
 # ═══ A2 · FILES E SCAFFALE (U6: erano «Resources & Shelf») ═══════════════════
@@ -299,21 +368,27 @@ def test_IL_PANNELLO_NON_SI_CHIAMA_PIU_COME_LA_SUA_TAB():
     # project's settings are «Project storage», closed, below it
     assert p["label"] == "Files", p["label"]
     assert PANNELLI["EM_PT_project_storage"]["label"] == "Project storage"
-    assert p["categoria"] == "EM Scene"
+    assert p["categoria"] == "EM"  # EMT-B: in the Model Workshop
     assert p["label"] != p["categoria"]
 
 
-def test_LO_SHELF_E_UN_PANNELLO_SUO_e_conserva_la_sua_UIList():
-    """U6 · lo Scaffale resta (E.D.): un grafo dentro l'em.json da cui
-    trascinare modelli nella scena, quindi in EM Scene, pannello suo ora che
-    il suo genitore è andato in EM Room (oggi Files è in EM Scene). La UIList col filtro resta: un
-    `template_list` annidato in un box perde spazio, e il funnel del filtro è
-    la prima cosa che lo perde."""
+def test_LO_SHELF_E_DISABILITATO_un_riquadro_e_niente_altro():
+    """EMT-B (domanda 4): lo Scaffale è disabilitato con il meccanismo dei
+    ritirati — il pannello resta (nell'officina, dov'erano i Files) e disegna
+    SOLO il riquadro «Now in EMStudio»; i suoi operatori dicono di no nel
+    poll; le PropertyGroup restano registrate. Si toglie nella 1.7."""
     p = PANNELLI["EM_PT_shelf"]
-    assert p["parent"] == "EM_PT_scene_contents", p  # P3: EMStudio's Contents
-    assert p["categoria"] == "EM Scene"
+    assert p["parent"] == "EM_PT_ws_model_workshop", p
     src = (_REPO / "shelf_tool" / "ui.py").read_text()
-    assert 'template_list("SHELF_UL_resources"' in src, "la UIList è sparita"
+    i = src.index("class EM_PT_shelf")
+    j = src.index("\nclasses = (", i)
+    corpo = _codice(src[i:j])
+    assert 'draw_box(self.layout, entry("shelf"))' in corpo
+    assert ".operator(" not in corpo and "template_list" not in corpo
+    ops = (_REPO / "shelf_tool" / "operators.py").read_text()
+    assert 'retire_operator(cls, "shelf")' in ops
+    props = (_REPO / "shelf_tool" / "properties.py").read_text()
+    assert "class EM_ShelfProps(PropertyGroup)" in props
 
 
 def test_LE_DUE_SEZIONI_CARTELLO_sono_sparite():
@@ -457,10 +532,13 @@ def test_C3_LA_VERSIONE_E_A_DESTRA_col_titolo_intero():
     assert "def draw_header(self" not in SETUP
 
 
-def test_B5_HDT_O_E_UN_PANNELLO_PROPRIO_subito_dopo_il_data_tree():
+def test_B5_HDT_O_E_UN_PANNELLO_PROPRIO_in_fondo_al_grafo_e_il_tempo():
+    """EMT-B · «The graph» è l'ultimo di Graph & Time (l'ordine del MICRO);
+    il Data Tree è il primo."""
     p = PANNELLI["VIEW3D_PT_EM_GraphInfo"]
     assert p["categoria"] == "EM"
-    assert p["order"] == "2", p
+    assert p["parent"] == "EM_PT_ws_graph_time"
+    assert p["order"] == "8", p
     assert PANNELLI["EM_SetupPanel"]["order"] == "1"
     src = (_REPO / "graph_info" / "ui.py").read_text()
     assert "'DEFAULT_CLOSED'" in src, "aperto di default"
@@ -550,7 +628,8 @@ def test_B7_NESSUN_BOX_ROSSO_ripete_piu_la_stessa_frase():
     usanti = [rel for rel, f in _sorgenti()
               if "draw_s3dgraphy_too_old(" in f.read_text(errors="replace")
               and rel != "ui_helpers.py"]
-    assert len(usanti) >= 4, usanti
+    #: EMT-B · erano 4: lo Scaffale, disabilitato, non lo chiama più
+    assert len(usanti) >= 3, usanti
 
 
 def test_B7_E_IL_ROSSO_E_UN_ARGOMENTO_non_un_default():

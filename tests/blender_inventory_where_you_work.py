@@ -175,21 +175,21 @@ def run():
     found = tabs()
     RESULT["tabs"] = found
     print("[INV] tabs:", {k: len(v) for k, v in found.items()})
-    check("two tabs, EM and EM Scene", set(found) == {"EM", "EM Scene"}, str(sorted(found)))
+    # EMT-B (E.D. 22 Dec 2026) · one tab, EM, and its four workstations
+    check("one tab, EM", set(found) == {"EM"}, str(sorted(found)))
     check("no «EM Room»", "EM Room" not in found)
     check("no panel «Where you work» (the first row of the EM Data Tree)",
           "Where you work" not in sum(found.values(), []))
-    check("the EM Data Tree is in EM", "EM Data Tree" in found.get("EM", []))
-    # P3 (6 Oct 2026) · EM Scene is EMStudio's two spaces, then the Deck
-    check("EM Scene: Contents, Space, then the Publication Deck",
-          found.get("EM Scene", []) and
-          set(found.get("EM Scene", [])) == {"Contents", "Space", "Publication Deck"},
-          str(found.get("EM Scene")))
+    check("EM: Graph & Time, Model Workshop, Refinement, Delivery",
+          set(found.get("EM", [])) == {"Graph & Time", "Model Workshop", "Refinement", "Delivery"},
+          str(found.get("EM")))
+    check("the EM Data Tree is in Graph & Time",
+          bpy.types.VIEW3D_PT_EM_Tools_Setup.bl_parent_id == "EM_PT_ws_graph_time")
     # MICRO tre pannelli (13 Oct 2026) · Files, then Project storage (closed)
-    check("Files (once Storage) is in Contents, Project storage after it",
+    check("Files and Project storage are in the Model Workshop",
           bpy.types.EM_PT_resources.bl_label == "Files"
-          and bpy.types.EM_PT_resources.bl_parent_id == "EM_PT_scene_contents"
-          and bpy.types.EM_PT_project_storage.bl_parent_id == "EM_PT_scene_contents")
+          and bpy.types.EM_PT_resources.bl_parent_id == "EM_PT_ws_model_workshop"
+          and bpy.types.EM_PT_project_storage.bl_parent_id == "EM_PT_ws_model_workshop")
     check("no Export Manager, no Export statistics panel",
           not ({"Export Manager", "Export statistics"} & set(sum(found.values(), []))))
 

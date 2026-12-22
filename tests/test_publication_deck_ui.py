@@ -155,18 +155,19 @@ def test_il_pannello_NON_e_chiuso_di_default():
     assert "DEFAULT_CLOSED" not in _SORGENTE
 
 
-def test_e_nel_tab_della_scena_dopo_i_files():
-    """T1 (E.D., 5 ott 2026) · due tab sole: il Deck è il 3D che esce, quindi
-    sta in EM Scene, dopo Files. L'Export Manager non è più un pannello (gli
-    export sono dialoghi di EM ▸ Export): il Deck resta la casa della
-    pubblicazione, e Heriverse è una sua destinazione (U1)."""
-    assert 'bl_category = "EM Scene"' in _SORGENTE
-    # P3 (6 Oct 2026) · at the bottom of EM Scene, after Contents (1) and
-    # Space (2), where Storage — once «Files» — now lives
-    assert "bl_order = 3" in _SORGENTE and "bl_parent_id" not in _SORGENTE
+def test_e_nella_postazione_Delivery():
+    """T1 (E.D., 5 ott 2026) · il Deck è il 3D che esce. EMT-B (E.D., 22 dic
+    2026): una scheda «EM» e quattro postazioni; il Deck è il primo figlio di
+    Delivery, l'uscita, dopo la consegna dei proxy, la stanza e gli export che
+    Delivery disegna da sé. Files è nell'officina (Model Workshop). L'Export
+    Manager non è più un pannello (gli export sono dialoghi di EM ▸ Export,
+    ridisegnati anche in Delivery)."""
+    assert 'bl_category = "EM"' in _SORGENTE
+    assert 'bl_parent_id = "EM_PT_ws_delivery"' in _SORGENTE
+    assert "bl_order = 1" in _SORGENTE
     files = (_REPO / "resources_tab" / "ui.py").read_text()
-    assert 'bl_category = "EM Scene"' in files
-    assert 'bl_parent_id = "EM_PT_scene_contents"' in files
+    assert 'bl_category = "EM"' in files
+    assert 'bl_parent_id = "EM_PT_ws_model_workshop"' in files
     assert not (_REPO / "export_manager" / "panel.py").exists()
 
 

@@ -132,7 +132,8 @@ From MICRO EMT-B (22 December 2026, decisions of E.D. on the sketch «EM Tools
 - `proxy_box_creator/` — the **Proxy Box** (its panel and its nine
   `proxybox.*` operators) and the bridge «Point from the graph»
   (`empkg.proxybox_point_from_graph`, which drove `proxybox.record_point`;
-  taken out of `community_packages/operators.py`). E.D.: «puoi già toglierli».
+  taken out of `community_packages/operators.py`, now
+  `community_packages/proxybox_point_from_graph.py` here). E.D.: «puoi già toglierli».
   The box is made in EMStudio (Space ▸ Seven-point box, Wall from plan, From
   elevation) and refined here as an object. Kept live: the two PropertyGroups
   (`proxy_box_settings.py`, registered by `em_props` for 1.6, so the .blend

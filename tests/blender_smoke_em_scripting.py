@@ -47,7 +47,7 @@ for env in ("S3DGRAPHY_PROFILES_DIR", "S3DGRAPHY_EXTENSIONS_DIR", "S3DGRAPHY_PLU
 TMP = os.path.dirname(os.environ["S3DGRAPHY_PLUGINS_DIR"])
 
 pkg = next((n.rsplit(".", 1)[0] for n in list(sys.modules)
-            if n.startswith("bl_ext.") and n.endswith(".graph_updaters")), None)
+            if n.startswith("bl_ext.") and n.endswith(".em_header_menu")), None)
 if not check("addon loaded", pkg is not None and hasattr(bpy.ops, "emscript")
              and hasattr(bpy.ops.emscript, "undo")):
     sys.exit(1)

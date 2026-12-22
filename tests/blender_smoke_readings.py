@@ -38,7 +38,7 @@ def check(label, condition, detail=""):
 
 
 pkg = next((n.rsplit(".", 1)[0] for n in list(sys.modules)
-            if n.startswith("bl_ext.") and n.endswith(".graph_updaters")), None)
+            if n.startswith("bl_ext.") and n.endswith(".em_header_menu")), None)
 if not check("addon loaded", pkg is not None and hasattr(bpy.ops.em, "show_readings")):
     sys.exit(1)
 rv_core = importlib.import_module(pkg + ".readings_view.core")

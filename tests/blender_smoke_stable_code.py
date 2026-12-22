@@ -38,7 +38,7 @@ def check(label, condition, detail=""):
 
 def addon_module():
     for name in list(sys.modules):
-        if name.endswith(".graph_updaters") and name.startswith("bl_ext."):
+        if name.endswith(".em_header_menu") and name.startswith("bl_ext."):
             return name.rsplit(".", 1)[0]
     return None
 

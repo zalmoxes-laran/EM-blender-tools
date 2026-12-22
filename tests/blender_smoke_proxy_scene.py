@@ -40,7 +40,7 @@ def check(label, condition, detail=""):
 
 
 pkg = next((n.rsplit(".", 1)[0] for n in list(sys.modules)
-            if n.startswith("bl_ext.") and n.endswith(".graph_updaters")), None)
+            if n.startswith("bl_ext.") and n.endswith(".em_header_menu")), None)
 if not check("addon loaded", pkg is not None):
     sys.exit(1)
 commands = importlib.import_module(pkg + ".sync_manager.commands")
