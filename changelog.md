@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — The defects of the multigraph check (MICRO EMT-D, 22 December 2026)
+- D1 · Saving an em.json no longer drops the RM group memberships whose model has no object in the scene (TempluMare opened in an empty scene and saved kept 97 memberships out of 97, it lost all of them before). A member leaves a group only by an explicit gesture — removing the mesh from its container, or a mesh in the scene that is not in the container — and the Log always says how many memberships were kept and dropped.
+- D2 · Opening an em.json gives every graph row its own code, not only the active one: «Align graphs» moves the objects of the other graphs, and the qualified proxy names (`BBB.US1`) are found for every graph.
+- D9 · The graph rows follow the order of the graphs in the file; the active one is selected after.
+- D3 · Proxy → list reads the graph code in the proxy name: a proxy of another loaded graph activates that graph and selects its unit; a prefix that no loaded graph has selects nothing and says so.
+- D4 · Reloading a graph row replaces only that graph: the file's other graphs and its shelf stay as they are in memory, unsaved edits included; the confirmation names the graph and the file it reloads.
+- D5 · Activating a graph refreshes the activities, the Document Manager and «The graph» too.
+- D6 · The epoch material carries the graph code, `ep_<code>.<name>` (bare `ep_<name>` for a graph without a code): homonymous epochs of two graphs keep their own colours. Every reader still asks `startswith("ep_")`, so an older .blend with `ep_<name>` is read as before.
+- D8 · Adding a mesh to a container logs the container's epochs that the active graph does not have.
+- D7 · The statistics CSV recognises the proxies by their qualified names.
+
+### Tests — MICRO EMT-D
+- `blender_regression_multigraph.py` gains one case per defect (D1–D9) and DELIV, which guards the delivery of the proxies to EMStudio: «Write proxy files…» (glb in `proxies/<code>/`, digest in the graph, stamp beside, carried by the em.json Save) and «Send to EMStudio» through a real sidecar server with a stand-in WebSocket client (the `proxies_sent` frame with the right `graph_id` and one item per selected proxy; without the sidecar the poll says «EMStudio is not connected: Mode ▸ Work with EMStudio»); both buttons drawn in Delivery.
+- `test_rm_container_group_nodes.py`: the reconciliation keeps the members it is told to keep.
+
 ### Changed — One tab, four workstations (MICRO EMT-B, 22 December 2026)
 - One sidebar tab «EM» with four workstations: Graph & Time, Model Workshop, Refinement, Delivery (Italian: «Il grafo e il tempo», «L'officina del modello», «La rifinitura», «L'uscita»); today's panels are their children; only Graph & Time opens by default.
 - The tab «EM Scene» is gone: its panels are children of the workstations; the empty Contents container (`scene_spaces.py`) moved to `_dead_code`.

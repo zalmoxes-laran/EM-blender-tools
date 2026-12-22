@@ -25,6 +25,14 @@ Che cosa usa:
 
 Cartella di lavoro: ``$EMT_C_WORK`` o ``/tmp/emt-c/run``. ``$EMT_C_ONLY=P1,P3``
 limita i casi. Exit 0 sempre (è una misura: gli esiti sono nel JSON).
+
+MICRO EMT-D (22 Dec 2026) · in coda, i casi delle correzioni D1–D9 (esito
+PASSA / DIFETTO: D1 appartenenze RM al Save, D2 codici delle righe, D3 proxy →
+lista, D4 ricarica di una riga, D5 attivazione, D6 materiale d'epoca, D7
+statistiche, D8 epoche dei contenitori, D9 ordine delle righe) e DELIV, la
+consegna dei proxy a EMStudio («Write proxy files…» e «Send to EMStudio» con
+un server sidecar vero e un client WebSocket finto). I casi P1…P10 restano la
+misura di EMT-C: dove una correzione li tocca, il loro esito cambia.
 """
 import copy
 import glob
@@ -314,6 +322,7 @@ class Rec:
     def separator(self, *a, **k):
         pass
     separator_spacer = popover = context_pointer_set = template_icon = separator
+    menu_contents = separator
 
     def label(self, text="", icon="NONE", **k):
         if text:
@@ -624,9 +633,12 @@ def p3():
         seen[f"proxy {other.name} → list with {gid} active"] = {
             "result": str(r2), "index_before": before, "index_after": strat.units_index,
             "item": (it.name, getattr(it, "id_node", "")) if it else None}
-        if it is not None and it.name == "US1":
+        # EMT-D · D3: il proxy dell'altro grafo attiva quel grafo e ne
+        # seleziona l'US1; il difetto è prendere l'US1 del grafo di partenza
+        if it is not None and it.name == "US1" and getattr(it, "id_node", "") in node_ids(gid):
             issues.append(f"il proxy {other.name} dell'altro grafo seleziona US1 "
                           f"({getattr(it, 'id_node', '')}) nella lista di {gid}")
+        activate(gid)
         # proxy dello stesso grafo → lista
         same = ob_a if gid == GA else ob_b
         select_only(same)
@@ -1172,6 +1184,532 @@ def p10():
                "non c'è" if not hits else str(hits),
                s3dgraphy_has=[n for n in ("move_to_graph", "undo_graph_move", "merge_graphs")
                               if hasattr(api, n)])
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# MICRO EMT-D · i casi delle correzioni (D1–D9) e la consegna dei proxy.
+# Esito PASSA / DIFETTO: qui la correzione c'è, e il caso la prova.
+# ═════════════════════════════════════════════════════════════════════════════
+LOG = []
+_fn = M("functions")
+_em_log_orig = _fn.em_log
+
+
+def _em_log_rec(message, level="INFO"):
+    LOG.append((level, str(message)))
+    return _em_log_orig(message, level)
+
+
+_fn.em_log = _em_log_rec
+
+
+def log_since(n, needle=""):
+    return [m for _lv, m in LOG[n:] if needle in m]
+
+
+def rm_memberships(section):
+    return [e for e in section.get("edges", [])
+            if e.get("edge_type") == "is_in_representation_model_group"]
+
+
+@case("D1", "Save senza i modelli in scena: le appartenenze RM restano; "
+            "la rimozione esplicita toglie e lo dice")
+def d1():
+    reset_scene()
+    path = copy_of("f3_templumare", "d1")
+    if path is None:
+        return out("NP", "H", "TempluMare assente in " + SRC)
+    before, _ = emjson_graphs(path)
+    n_before = {g: len(rm_memberships(sec)) for g, sec in before.items()}
+    load(path)
+    gid = [r.name for r in EM.graphml_files][0]
+    activate(gid)
+    n0 = len(LOG)
+    r = save()
+    after, _ = emjson_graphs(path)
+    n_after = {g: len(rm_memberships(sec)) for g, sec in after.items()}
+    seen = {"save": r, "memberships_before": n_before, "memberships_after": n_after,
+            "log_kept": log_since(n0, "kept")[:4]}
+    issues = []
+    if n_after != n_before:
+        issues.append(f"appartenenze {n_before} → {n_after}")
+    if not seen["log_kept"]:
+        issues.append("il Log non dice quante appartenenze tiene")
+    # rimozione esplicita: un membro con il suo oggetto, tolto dal contenitore
+    g = get_graph(gid)
+    gn = M("rm_manager.group_nodes")
+    cont = M("rm_manager.containers")
+    c = next((c for c in SC.rm_containers if c.group_node_id
+              and gn.members_of(g, c.group_node_id)), None)
+    if c is None:
+        issues.append("nessun contenitore ricostruito con membri")
+    else:
+        mid = gn.members_of(g, c.group_node_id)[0]
+        node = g.find_node_by_id(mid)
+        ob = cube(node.name or mid)
+        ob["em_rm_node_id"] = mid
+        e = c.mesh_names.add()
+        e.name = ob.name
+        SC.rm_containers_index = list(SC.rm_containers).index(c)
+        n1 = len(LOG)
+        rr = bpy.ops.rmcontainer.remove_mesh_from_container(mesh_name=ob.name)
+        seen["explicit_remove"] = {"result": str(rr), "member": mid,
+                                   "log": log_since(n1, "dropped")[:3],
+                                   "still_member": mid in gn.members_of(g, c.group_node_id)}
+        save()
+        again, _ = emjson_graphs(path)
+        seen["memberships_after_explicit"] = {x: len(rm_memberships(sec))
+                                              for x, sec in again.items()}
+        if seen["explicit_remove"]["still_member"]:
+            issues.append("la rimozione esplicita non toglie il membro")
+        if not seen["explicit_remove"]["log"]:
+            issues.append("la rimozione esplicita non lo dice nel Log")
+        if seen["memberships_after_explicit"].get(gid) != n_before.get(gid, 0) - 1:
+            issues.append(f"dopo la rimozione esplicita {seen['memberships_after_explicit']}")
+    return out("DIFETTO" if issues else "PASSA", "H", "; ".join(issues) or
+               f"{n_after.get(gid)} appartenenze su {n_before.get(gid)} dopo il Save; "
+               f"rimozione esplicita: −1 e detta nel Log", seen=seen)
+
+
+@case("D2", "Ogni riga prende il codice del suo grafo: Align graphs e nomi qualificati")
+def d2():
+    reset_scene()
+    path = copy_of("f5_omonimie", "d2")
+    load(path)
+    seen = {"row_codes": {r.name: r.graph_code for r in EM.graphml_files}}
+    issues = []
+    if seen["row_codes"] != {GA: CA, GB: CB}:
+        issues.append(f"codici delle righe {seen['row_codes']}")
+    a = cube(f"{CA}.US1", (0, 0, 0))
+    b = cube(f"{CB}.US1", (0, 0, 0))
+    try:
+        seen["align"] = str(bpy.ops.em.georef_align_graphs())
+    except RuntimeError as exc:
+        seen["align"] = str(exc)[:300]
+    seen["A_loc"] = tuple(round(v, 4) for v in a.matrix_world.translation)
+    seen["B_loc"] = tuple(round(v, 4) for v in b.matrix_world.translation)
+    want = tuple(round(SHIFT_B[k] - SHIFT_A[k], 4) for k in range(3))
+    seen["expected_B"] = want
+    if seen["B_loc"] != want or seen["A_loc"] != (0.0, 0.0, 0.0):
+        issues.append(f"Align graphs: B in {seen['B_loc']}, atteso {want}")
+    activate(GB)
+    helpers = M("operators.addon_prefix_helpers")
+    seen["proxy_name_B_active"] = helpers.node_name_to_proxy_name("US1", context=C)
+    if seen["proxy_name_B_active"] != f"{CB}.US1":
+        issues.append(f"node_name_to_proxy_name con B attivo: "
+                      f"{seen['proxy_name_B_active']!r}")
+    return out("DIFETTO" if issues else "PASSA", "H", "; ".join(issues) or
+               f"righe {seen['row_codes']}; B allineato in {seen['B_loc']}; "
+               f"US1 di B → {seen['proxy_name_B_active']}", seen=seen)
+
+
+@case("D9", "Righe nell'ordine dei grafi nel file, poi l'attivo")
+def d9():
+    seen = {}
+    issues = []
+    for key in ("f5_omonimie", "f2_paesaggio"):
+        reset_scene()
+        path = copy_of(key, "d9")
+        if path is None:
+            seen[key] = "NP"
+            continue
+        sections, doc = emjson_graphs(path)
+        want = study_members(sections)
+        load(path)
+        got = [r.name for r in EM.graphml_files]
+        active = EM.graphml_files[EM.active_file_index].name
+        seen[key] = {"file_order": want, "rows": got, "active": active,
+                     "file_active": doc.get("active_graph_id")}
+        if got != want:
+            issues.append(f"{key}: righe {got}, file {want}")
+        if doc.get("active_graph_id") and active != doc.get("active_graph_id"):
+            issues.append(f"{key}: attivo {active}, il file dice {doc.get('active_graph_id')}")
+    return out("DIFETTO" if issues else "PASSA", "H", "; ".join(issues) or
+               "righe nell'ordine del file, l'attivo selezionato", seen=seen)
+
+
+@case("D3", "Proxy → lista: il prefisso attiva il suo grafo; un prefisso ignoto non seleziona")
+def d3():
+    reset_scene()
+    path = copy_of("f5_omonimie", "d3")
+    load(path)
+    ob_a = cube(f"{CA}.US1", (0, 0, 0))
+    ob_b = cube(f"{CB}.US1", (5, 0, 0))
+    ob_z = cube("ZZZ.US1", (9, 0, 0))
+    strat = EM.stratigraphy
+    seen = {}
+    issues = []
+
+    def pick(ob, start_gid):
+        activate(start_gid)
+        select_only(ob)
+        strat.units_index = next(i for i, u in enumerate(strat.units) if u.name != "US1")
+        before = strat.units_index
+        try:
+            r = str(bpy.ops.select.listitem(list_type="em_list"))
+        except RuntimeError as exc:
+            r = str(exc)[:200]
+        it = strat.units[strat.units_index] if 0 <= strat.units_index < len(strat.units) else None
+        return {"result": r, "active": EM.graphml_files[EM.active_file_index].name,
+                "index_moved": strat.units_index != before,
+                "item": (it.name, getattr(it, "id_node", "")) if it else None}
+
+    seen["BBB.US1 with A active"] = x = pick(ob_b, GA)
+    if x["active"] != GB or x["item"] != ("US1", "B_us1"):
+        issues.append(f"BBB.US1 con A attivo → {x}")
+    seen["AAA.US1 with B active"] = x = pick(ob_a, GB)
+    if x["active"] != GA or x["item"] != ("US1", "A_us1"):
+        issues.append(f"AAA.US1 con B attivo → {x}")
+    seen["AAA.US1 with A active"] = x = pick(ob_a, GA)
+    if x["active"] != GA or x["item"] != ("US1", "A_us1"):
+        issues.append(f"AAA.US1 con A attivo → {x}")
+    seen["ZZZ.US1 with A active"] = x = pick(ob_z, GA)
+    if x["index_moved"] or x["active"] != GA:
+        issues.append(f"ZZZ.US1 (nessun grafo) seleziona: {x}")
+    # il draw del pannello (proxy sync) non attiva niente
+    activate(GA)
+    said = M("functions").select_list_element_from_obj_proxy(ob_b, "em_list", context=C)
+    seen["draw_path"] = {"said": said, "active": EM.graphml_files[EM.active_file_index].name}
+    if seen["draw_path"]["active"] != GA:
+        issues.append("il percorso del draw attiva un altro grafo")
+    return out("DIFETTO" if issues else "PASSA", "H", "; ".join(issues) or
+               "il proxy di B porta a B/US1, quello di A ad A/US1; ZZZ non seleziona "
+               "e lo dice", seen=seen)
+
+
+@case("D4", "Ricaricare una riga sostituisce solo quel membro")
+def d4():
+    reset_scene()
+    path = copy_of("f5_omonimie", "d4")
+    load(path)
+    from s3dgraphy.nodes.stratigraphic_node import StratigraphicUnit
+    get_graph(GA).add_node(StratigraphicUnit(node_id="emtd-edit-A", name="US 700"))
+    get_graph(GB).add_node(StratigraphicUnit(node_id="emtd-edit-B", name="US 800"))
+    ga_before = get_graph(GA)
+    try:
+        rr = str(IMPORT.em_emjson(file_index=row_index(GB)))
+    except RuntimeError as exc:
+        rr = str(exc)[:200]
+    seen = {"result": rr,
+            "A_keeps_its_unsaved_edit": get_graph(GA).find_node_by_id("emtd-edit-A") is not None,
+            "A_same_object": get_graph(GA) is ga_before,
+            "B_edit_dropped": get_graph(GB).find_node_by_id("emtd-edit-B") is None,
+            "rows": rows(), "active": EM.graphml_files[EM.active_file_index].name}
+    issues = []
+    if not seen["A_keeps_its_unsaved_edit"]:
+        issues.append("la ricarica di B butta la modifica di A")
+    if not seen["B_edit_dropped"]:
+        issues.append("la ricarica di B non ricarica B")
+    # il dialogo: che cosa dice (letto dal codice, il popup non si apre in -b)
+    src = open(os.path.join(REPO, "import_operators", "importer_emjson.py"),
+               encoding="utf-8").read()
+    seen["dialog_names_the_graph"] = "Reloads only {what}" in src
+    if not seen["dialog_names_the_graph"]:
+        issues.append("il dialogo non dice che cosa ricarica")
+    return out("DIFETTO" if issues else "PASSA", "H+C", "; ".join(issues) or
+               "B ricaricato dal file, A resta in memoria con la sua modifica; "
+               "il dialogo nomina il grafo e il file", seen=seen)
+
+
+@case("D5", "graph_activate aggiorna attività, Document Manager e «The graph»")
+def d5():
+    reset_scene()
+    path = copy_of("f5_omonimie", "d5")
+    load(path)
+    seen = {}
+    issues = []
+    for first, second in ((GA, GB), (GB, GA)):
+        activate(first)
+        activate(second)
+        ids2 = node_ids(second)
+        names2 = node_names(second)
+        acts = [a.name for a in SC.activity_manager.activities]
+        docs = [d.node_id for d in getattr(SC, "doc_list", [])]
+        gi = SC.em_graph_info.loaded_graph_id
+        seen[f"{first}→{second}"] = {"activities": acts, "doc_list_ids": docs,
+                                     "graph_info": gi}
+        if [a for a in acts if a not in names2]:
+            issues.append(f"{first}→{second}: attività di un altro grafo {acts}")
+        if second == GA and "Cantiere A" not in acts:
+            issues.append("A attivo senza la sua attività")
+        if [d for d in docs if d not in ids2] or not docs:
+            issues.append(f"{first}→{second}: Document Manager {docs}")
+        if gi != second:
+            issues.append(f"{first}→{second}: The graph resta su {gi!r}")
+    return out("DIFETTO" if issues else "PASSA", "H", "; ".join(issues) or
+               "attività, documenti e The graph seguono il grafo attivo", seen=seen)
+
+
+@case("D6", "Il materiale d'epoca prende il codice del grafo: ep_<codice>.<nome>")
+def d6():
+    reset_scene()
+    path = copy_of("f5_omonimie", "d6")
+    load(path)
+    ob_a = cube(f"{CA}.US1", (0, 0, 0))
+    ob_b = cube(f"{CB}.US1", (5, 0, 0))
+    gb = get_graph(GB)
+    epb = next(n for n in gb.nodes if n.node_type == "EpochNode")
+    epb.name = "Età romana"                 # omonima di quella di A
+    try:
+        epb.color = "#22CC44"
+    except Exception:  # noqa: BLE001
+        pass
+    seen = {}
+    issues = []
+    for gid in (GA, GB):
+        activate(gid)
+        seen[f"apply with {gid}"] = str(bpy.ops.set_materials.using_epoch_list())
+    mats = {}
+    for o in (ob_a, ob_b):
+        m = o.data.materials[0] if o.data.materials else None
+        mats[o.name] = (m.name if m else None,
+                        tuple(round(c, 3) for c in m.diffuse_color[:3]) if m else None)
+    seen["materials"] = mats
+    if mats[ob_a.name][0] != f"ep_{CA}.Età romana":
+        issues.append(f"A: {mats[ob_a.name][0]!r}")
+    if mats[ob_b.name][0] != f"ep_{CB}.Età romana":
+        issues.append(f"B: {mats[ob_b.name][0]!r}")
+    if mats[ob_a.name][1] == mats[ob_b.name][1]:
+        issues.append(f"stesso colore {mats[ob_a.name][1]}")
+    # il ripiego: un grafo senza codice → ep_<nome>
+    fn = M("functions")
+    EM.graphml_files[row_index(GB)].graph_code = ""
+    gcode = M("graph_code")
+    _orig = gcode.graph_code_of
+    gcode.graph_code_of = lambda g: None
+    try:
+        activate(GB)
+        seen["no_code"] = fn.epoch_material_name("Età romana", C, get_graph(GB))
+    finally:
+        gcode.graph_code_of = _orig
+        EM.graphml_files[row_index(GB)].graph_code = CB
+    if seen["no_code"] != "ep_Età romana":
+        issues.append(f"ripiego senza codice: {seen['no_code']!r}")
+    # i lettori di startswith("ep_"): la modalità letta dai materiali (i
+    # proxy nella collezione «Proxy», come in un progetto)
+    pc = bpy.data.collections.get("Proxy") or bpy.data.collections.new("Proxy")
+    if pc.name not in SC.collection.children:
+        SC.collection.children.link(pc)
+    for o in (ob_a, ob_b):
+        if o.name not in pc.objects:
+            pc.objects.link(o)
+    seen["infer_display_mode"] = fn.infer_display_mode(C)
+    if seen["infer_display_mode"] != "Epochs":
+        issues.append(f"infer_display_mode = {seen['infer_display_mode']}")
+    # un .blend vecchio con ep_<nome>: ancora un materiale d'epoca
+    old = bpy.data.materials.new("ep_Età vecchia")
+    for o in (ob_a, ob_b):
+        o.data.materials.clear()
+        o.data.materials.append(old)
+    seen["old_blend_mode"] = fn.infer_display_mode(C)
+    seen["old_blend_alpha"] = fn.apply_proxy_alpha(C)
+    if seen["old_blend_mode"] != "Epochs":
+        issues.append("un ep_<nome> vecchio non è letto come epoca")
+    bpy.data.collections.remove(pc)
+    return out("DIFETTO" if issues else "PASSA", "H", "; ".join(issues) or
+               f"A {mats[ob_a.name]}, B {mats[ob_b.name]}; senza codice "
+               f"{seen['no_code']!r}; ep_<nome> vecchio letto come Epochs", seen=seen)
+
+
+@case("D8", "Mesh in un contenitore: il Log dice le epoche che il grafo attivo non ha")
+def d8():
+    reset_scene()
+    path = copy_of("f5_omonimie", "d8")
+    load(path)
+    rm2 = cube("RM_blocco", (25, 0, 0))
+    activate(GA)
+    EM.epochs.list_index = 0
+    bpy.ops.rmcontainer.create_empty(label="Rilievo")
+    bpy.ops.rmcontainer.epoch_add_active()
+    activate(GB)
+    EM.epochs.list_index = 0
+    bpy.ops.rmcontainer.epoch_add_active()
+    n0 = len(LOG)
+    with C.temp_override(selected_objects=[rm2], active_object=rm2, object=rm2):
+        r = str(bpy.ops.rmcontainer.add_selected_meshes())
+    said = log_since(n0, "not in the active graph")
+    seen = {"add": r, "container_epochs": [e.name for e in SC.rm_containers[0].epochs],
+            "log": said}
+    ok = any("Età romana" in m and GB in m for m in said)
+    return out("PASSA" if ok else "DIFETTO", "H",
+               "il Log dice «Età romana» assente nel grafo B" if ok else
+               "il Log non dice le epoche mancanti", seen=seen)
+
+
+@case("D7", "Le statistiche riconoscono i proxy dai nomi qualificati")
+def d7():
+    reset_scene()
+    path = copy_of("f5_omonimie", "d7")
+    load(path)
+    activate(GA)
+    d = os.path.dirname(path)
+    a1 = cube(f"{CA}.US1", (0, 0, 0))
+    b1 = cube(f"{CB}.US1", (5, 0, 0))
+    select_only(a1, b1)
+    try:
+        r = str(bpy.ops.export_mesh.csv(filepath=os.path.join(d, "stats.csv")))
+        rows_ = open(os.path.join(d, "stats.csv"), encoding="utf-8-sig").read().splitlines()
+    except Exception as exc:  # noqa: BLE001
+        return out("DIFETTO", "H", f"export_mesh.csv: {exc!r}")
+    by = {l.split(";")[0]: l for l in rows_[1:]}
+    seen = {"result": r, "rows": rows_}
+    issues = []
+    la = by.get(f"{CA}.US1", "")
+    if ";none;" in la or "Età romana" not in la:
+        issues.append(f"AAA.US1: {la}")
+    lb = by.get(f"{CB}.US1", "")
+    if "Età romana" in lb:
+        issues.append(f"BBB.US1 preso per US1 di A: {lb}")
+    return out("DIFETTO" if issues else "PASSA", "H", "; ".join(issues) or
+               "AAA.US1 con tipo, epoca e descrizione; BBB.US1 (altro grafo) non "
+               "preso per US1 di A", seen=seen)
+
+
+@case("DELIV", "La consegna dei proxy a EMStudio: Write proxy files… e Send to EMStudio")
+def deliv():
+    """E.D.: «è importante che non si sia persa questa possibilità». Un grafo
+    con codice (AAA) e due proxy; le due strade di Delivery."""
+    import socket
+    import hashlib
+    reset_scene()
+    path = copy_of("f5_omonimie", "deliv")
+    d = os.path.dirname(path)
+    load(path)
+    activate(GA)
+    pf = M("sync_manager.project_files")
+    ops = M("sync_manager.operators")
+    proxy_chain = M("proxy_chain")
+    from s3dgraphy import api
+    seen = {}
+    issues = []
+    a1 = cube(f"{CA}.US1", (0, 0, 0))
+    a2 = cube(f"{CA}.US2", (1, 0, 0))
+    g = get_graph(GA)
+    # ── i due pulsanti disegnati in Delivery ──────────────────────────────
+    Rec.lines = []
+    ws = M("workstations")
+
+    class _P:
+        layout = Rec()
+    try:
+        ws.EM_PT_ws_delivery.draw(_P(), C)
+    except Exception as exc:  # noqa: BLE001
+        Rec.lines.append(f"!! draw failed: {exc!r}")
+    drawn = list(Rec.lines)
+    seen["delivery_draw"] = drawn[:20]
+    for op in ("em.proxies_write_files", "em.proxies_send_to_emstudio"):
+        if not any(f"<{op}>" in l for l in drawn):
+            issues.append(f"{op} non disegnato in Delivery")
+    # ── (1) Write proxy files… ────────────────────────────────────────────
+    select_only(a1, a2)
+    try:
+        r = str(bpy.ops.em.proxies_write_files(which="ALL"))
+    except RuntimeError as exc:
+        r = str(exc)[:300]
+    seen["write"] = r
+    out_w = getattr(pf, "LAST_WRITE", None) or {}
+    seen["write_out"] = {k: out_w.get(k) for k in ("written", "failed", "folder",
+                                                   "stamped", "stamp_note")}
+    folder = os.path.join(d, "proxies", CA)
+    files = sorted(os.listdir(folder)) if os.path.isdir(folder) else []
+    seen["files"] = files
+    digests = {}
+    for unit, uid in (("US1", "A_us1"), ("US2", "A_us2")):
+        glb = os.path.join(folder, f"{unit}.glb")
+        if not os.path.isfile(glb):
+            issues.append(f"manca proxies/{CA}/{unit}.glb")
+            continue
+        want = "sha256:" + hashlib.sha256(open(glb, "rb").read()).hexdigest()
+        _shape, res = proxy_chain.glb_proxy(g, uid)
+        if res is not None:
+            res = g.find_node_by_id(api.current_revision(g, res.node_id))
+        data = (res.data or {}) if res is not None else {}
+        digests[unit] = (data.get("url"), data.get("checksum") == want)
+        if data.get("url") != f"proxies/{CA}/{unit}.glb" or data.get("checksum") != want:
+            issues.append(f"{unit}: nel grafo url {data.get('url')!r}, digest "
+                          f"{'giusto' if data.get('checksum') == want else 'sbagliato'}")
+        if not any(f.startswith(f"{unit}.") and "stamp" in f for f in files):
+            issues.append(f"{unit}: nessuno stamp accanto")
+    seen["digests_in_graph"] = digests
+    # il Save dell'em.json li porta
+    seen["save"] = save()
+    secs, _ = emjson_graphs(path)
+    text = json.dumps(secs.get(GA, {}), ensure_ascii=False)
+    seen["saved_urls"] = [u for u in (f"proxies/{CA}/US1.glb", f"proxies/{CA}/US2.glb")
+                          if u in text]
+    if len(seen["saved_urls"]) != 2:
+        issues.append(f"l'em.json salvato porta {seen['saved_urls']}")
+    # ── (2) Send to EMStudio, senza sidecar ───────────────────────────────
+    if ops.is_running():
+        ops._stop()
+    seen["poll_without_sidecar"] = bpy.ops.em.proxies_send_to_emstudio.poll()
+    try:
+        bpy.ops.em.proxies_send_to_emstudio()
+        msg = ""
+    except RuntimeError as exc:
+        msg = str(exc)
+    seen["message_without_sidecar"] = msg[:300]
+    if seen["poll_without_sidecar"] or \
+            "EMStudio is not connected: Mode ▸ Work with EMStudio" not in msg:
+        issues.append(f"senza sidecar: poll {seen['poll_without_sidecar']}, «{msg[:120]}»")
+    # ── (3) Send to EMStudio, sidecar con un client finto collegato ───────
+    sk = socket.socket()
+    sk.bind(("127.0.0.1", 0))
+    port = sk.getsockname()[1]
+    sk.close()
+    WsClient = M("sync_bridge.ws_client").WsClient
+    client = None
+    try:
+        ops._start(port)
+        client = WsClient(f"ws://127.0.0.1:{port}/")
+        client.connect(timeout=5)
+        t0 = time.time()
+        while ops.client_count() < 1 and time.time() - t0 < 5:
+            time.sleep(0.05)
+        seen["clients"] = ops.client_count()
+        # le cornici dell'apertura non contano
+        while not client.inbox.empty():
+            client.inbox.get_nowait()
+        for f in files:                        # i glb di prima via: scritti di nuovo
+            os.remove(os.path.join(folder, f))
+        select_only(a1, a2)
+        seen["poll_with_sidecar"] = bpy.ops.em.proxies_send_to_emstudio.poll()
+        try:
+            seen["send"] = str(bpy.ops.em.proxies_send_to_emstudio())
+        except RuntimeError as exc:
+            seen["send"] = str(exc)[:300]
+        frames = []
+        t0 = time.time()
+        while time.time() - t0 < 5:
+            try:
+                frames.append(json.loads(client.inbox.get(timeout=0.2)))
+            except Exception:  # noqa: BLE001 — coda vuota
+                if any(f.get("type") == "proxies_sent" for f in frames):
+                    break
+        sent = [f for f in frames if f.get("type") == "proxies_sent"]
+        frame = sent[-1] if sent else {}
+        payload = frame.get("payload") or {}
+        items = payload.get("items") or []
+        seen["frame"] = {"type": frame.get("type"), "graph_id": frame.get("graph_id"),
+                         "payload_graph_id": payload.get("graph_id"),
+                         "emjson": payload.get("emjson"),
+                         "items": [(i.get("unit_name"), i.get("url")) for i in items]}
+        if frame.get("graph_id") != GA or payload.get("graph_id") != GA:
+            issues.append(f"il frame porta graph_id {frame.get('graph_id')!r}")
+        if sorted(i.get("unit_name") for i in items) != ["US1", "US2"]:
+            issues.append(f"elementi del frame {seen['frame']['items']}")
+        if not all(os.path.isfile(os.path.join(folder, f"{u}.glb")) for u in ("US1", "US2")):
+            issues.append("Send to EMStudio non ha scritto i file")
+        seen["files_after_send"] = sorted(os.listdir(folder)) if os.path.isdir(folder) else []
+    finally:
+        if client is not None:
+            client.close()
+        ops._stop()
+    return out("DIFETTO" if issues else "PASSA", "H", "; ".join(issues) or
+               f"Write: proxies/{CA}/US1.glb e US2.glb, digest nel grafo, stamp accanto, "
+               f"il Save li porta; Send: frame proxies_sent con graph_id {GA} e 2 elementi, "
+               f"file scritti; senza sidecar il poll lo dice; tutti e due in Delivery",
+               seen=seen)
 
 
 # ═════════════════════════════════════════════════════════════════════════════
