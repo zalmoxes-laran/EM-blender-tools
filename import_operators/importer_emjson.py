@@ -88,6 +88,9 @@ class EM_import_emjson(bpy.types.Operator, ImportHelper):
         # existence is asked of the absolute path, as everything below reads it
         if not path or not os.path.exists(bpy.path.abspath(path)):
             self.report({"ERROR"}, f"em.json file not found: {path}")
+            if not bpy.app.background:      # a popup has no window to open in -b
+                show_popup_message(context, "File not found",
+                                   f"em.json file not found: {path}", "ERROR")
             return {"CANCELLED"}
 
         # --- import + register in the multigraph -----------------------------
@@ -133,7 +136,8 @@ class EM_import_emjson(bpy.types.Operator, ImportHelper):
             container, warnings = import_container_from_emjson(bpy.path.abspath(path))
         except Exception as exc:  # noqa: BLE001
             self.report({"ERROR"}, f"em.json import failed: {exc}")
-            show_popup_message(context, "Import Error", str(exc), "ERROR")
+            if not bpy.app.background:      # a popup has no window to open in -b
+                show_popup_message(context, "Import Error", str(exc), "ERROR")
             return {"CANCELLED"}
         graph_origins.remember(target_origin.path, container)
         # MICRO-PL12 (W9) · the community packages: what the file declares plus

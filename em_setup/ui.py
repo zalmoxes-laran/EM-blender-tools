@@ -390,6 +390,10 @@ class EMTOOLS_UL_files(bpy.types.UIList):
         is_graph_present = bool(graph_data and hasattr(graph_data, 'nodes') and len(graph_data.nodes) > 0)
 
         status_icon = get_compatible_icon('SEQUENCE_COLOR_04') if is_graph_present else get_compatible_icon('SEQUENCE_COLOR_01')
+        # D7: a loaded graph whose file is gone from disk is not «connected»
+        _gpath = getattr(item, 'graphml_path', '')
+        if is_graph_present and _gpath and not os.path.exists(bpy.path.abspath(_gpath)):
+            status_icon = 'ERROR'
 
 #        # Aggiungi checkbox per pubblicabilità
 #        row = layout.row()
