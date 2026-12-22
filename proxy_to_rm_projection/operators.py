@@ -332,30 +332,6 @@ class PROXY_PROJECTION_OT_toggle(Operator):
             return bpy.ops.proxy_projection.apply()
 
 
-class PROXY_PROJECTION_OT_update_proxy_colors(Operator):
-    """Update projection when proxy colors change"""
-    bl_idname = "proxy_projection.update_proxy_colors"
-    bl_label = "Update Proxy Colors"
-    bl_description = "Update projection when proxy colors change in Visual Manager"
-    bl_options = {'REGISTER', 'UNDO'}
-
-    proxy_name: StringProperty(
-        name="Proxy Name",
-        description="Name of the proxy whose color changed"
-    )
-
-    def execute(self, context):
-        scene = context.scene
-        settings = scene.proxy_projection_settings
-        
-        if not settings.projection_active or not settings.auto_update_enabled:
-            return {'CANCELLED'}
-        
-        # For specific proxy updates, we could optimize by only updating
-        # the areas affected by that proxy. For now, do full update.
-        return bpy.ops.proxy_projection.update()
-
-
 class PROXY_PROJECTION_OT_diagnose(Operator):
     """Diagnose projection system status"""
     bl_idname = "proxy_projection.diagnose"
@@ -435,7 +411,6 @@ def register_operators():
         PROXY_PROJECTION_OT_update_strength,
         PROXY_PROJECTION_OT_update_visibility,
         PROXY_PROJECTION_OT_toggle,
-        PROXY_PROJECTION_OT_update_proxy_colors,
         PROXY_PROJECTION_OT_diagnose,
     ]
     
@@ -451,7 +426,6 @@ def unregister_operators():
     """Unregister all operator classes."""
     classes = [
         PROXY_PROJECTION_OT_diagnose,
-        PROXY_PROJECTION_OT_update_proxy_colors,
         PROXY_PROJECTION_OT_toggle,
         PROXY_PROJECTION_OT_update_visibility,
         PROXY_PROJECTION_OT_update_strength,

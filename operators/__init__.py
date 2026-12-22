@@ -1,15 +1,13 @@
 # operators/__init__.py
 
-# Import existing modules first
-from .update_graph import *
+# EMT-B (22 Dec 2026) · `update_graph` (em.update_graph) and `save_template`
+# (emtools.save_stratigraphy_template, emtools.save_em_paradata_template) are
+# in _dead_code: registered and called by nothing (PX4 § B.3).
 
 # Now import the help_popup module
 from .help_popup import *
 
 # Import XLSX to GraphML converter
-
-# Import save template operators
-from .save_template import *
 
 # G1 · «Bake Paradata into GraphML» (bake_paradata) is in _dead_code: it
 # overwrote a GraphML, and a GraphML is read once and never written again.
@@ -34,12 +32,9 @@ from .addon_prefix_helpers import (
 
 # Update the __all__ list to include the new class
 __all__ = [
-    "EM_OT_update_graph",
     "EM_help_popup",
     "EM_open_docs",
     "XLSX_OT_to_graphml",
-    "EMTOOLS_OT_save_stratigraphy_template",
-    "EMTOOLS_OT_save_em_paradata_template",
     "XLSX_WIZARD_OT_convert_stratigraphy",
     "XLSX_WIZARD_OT_export_graphml",
     "AUX_OT_create_host_for_orphan",
@@ -59,16 +54,12 @@ __all__ = [
 def register():
     """Register all operators in this module."""
     # Import submodules that have register() functions
-    from . import update_graph
     from . import help_popup
-    from . import save_template
     from . import aux_lifecycle
     from . import merge_conflict_ui
 
     # Register each submodule
-    update_graph.register()
     help_popup.register()
-    save_template.register()
     aux_lifecycle.register()
     merge_conflict_ui.register()
 
@@ -76,15 +67,11 @@ def register():
 def unregister():
     """Unregister all operators in this module."""
     # Import submodules
-    from . import update_graph
     from . import help_popup
-    from . import save_template
     from . import aux_lifecycle
     from . import merge_conflict_ui
 
     # Unregister in reverse order
     merge_conflict_ui.unregister()
     aux_lifecycle.unregister()
-    save_template.unregister()
     help_popup.unregister()
-    update_graph.unregister()

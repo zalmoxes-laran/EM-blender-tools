@@ -386,9 +386,7 @@ if DEPENDENCIES_LOADED:
             paradata_manager,
             document_manager,
             export_manager,
-            EMdb_excel,
             em_statistics,
-            graph2geometry,
             activity_manager,
             rm_manager,
             proxy_offset,
@@ -399,7 +397,6 @@ if DEPENDENCIES_LOADED:
             viewport_overlay,
             em_base_props,  # ← Base PropertyGroup classes
             em_props,
-            debug_graph_connections,  # Debug operator
             readings_view,  # 3D readings (point/line/polyline) via s3Dgraphy glTF, read-only
             community_packages,  # MICRO-PL12 (W9): the community packages of ~/.s3dgraphy, read
             em_scripting,  # MICRO-PL19 (W16): em in Blender — the host, EM ▸ Plugin, the EM console
@@ -707,7 +704,6 @@ def _core_independent_modules():
         # pannello: si aggancia a `VIEW3D_MT_editor_menus`, che c'è sempre.
         em_header_menu,
         shelf_tool,  # Shelf v2 C1: EM Shelf tab (3D-first search → acquisition pipeline)
-        EMdb_excel,
         visual_manager,
         activity_manager,
         stratigraphy_manager,
@@ -718,7 +714,6 @@ def _core_independent_modules():
         rm_manager,
         export_manager,
         em_statistics,
-        graph2geometry,
         importer_graphml,
         importer_emjson,
         exporter_emjson,
@@ -729,7 +724,8 @@ def _core_independent_modules():
         cronofilter,
         unit_images,
         viewport_overlay,  # Viewport overlay for epoch/US display
-        debug_graph_connections  # Debug operator
+        # EMT-B · EMdb_excel, graph2geometry, debug_graph_connections: in
+        # _dead_code (registered, called by nothing: PX4 § B.3)
     ]
 
 

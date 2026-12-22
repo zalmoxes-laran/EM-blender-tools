@@ -528,18 +528,6 @@ class VISUAL_OT_set_property_materials(Operator):
         return {'FINISHED'}
 
 
-class VISUAL_OT_benchmark_property_functions(Operator):
-    """Benchmark property mapping functions"""
-    bl_idname = "visual.benchmark_property_functions"
-    bl_label = "Benchmark Property Functions"
-    bl_description = "Compare performance between legacy and optimized property mapping functions"
-    
-    def execute(self, context):
-        test_optimization_performance(context)
-        self.report({'INFO'}, "Benchmark completed. Check console for results.")
-        return {'FINISHED'}
-
-
 def register_operators():
     """Register operator classes."""
     classes = [
@@ -551,7 +539,6 @@ def register_operators():
         VISUAL_OT_load_color_scheme,
         VISUAL_OT_apply_file_scheme,
         VISUAL_OT_set_property_materials,
-        VISUAL_OT_benchmark_property_functions,
     ]
     
     for cls in classes:
@@ -588,7 +575,6 @@ def unregister_operators():
         del bpy.types.Scene.selected_property
     
     classes = [
-        VISUAL_OT_benchmark_property_functions,
         VISUAL_OT_set_property_materials,
         VISUAL_OT_apply_file_scheme,
         VISUAL_OT_load_color_scheme,

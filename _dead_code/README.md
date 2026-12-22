@@ -156,3 +156,20 @@ From MICRO EMT-B (22 December 2026, decisions of E.D. on the sketch «EM Tools
   the box «Now in EMStudio» and its eight `em.shelf_*` operators say no in
   their `poll` (`retired_tools.retire_operator`); its PropertyGroups and its
   save/load handlers stay. It goes in 1.7.
+- The **11 safe dead operators** of PX4 § B.3 (registered and called by
+  nothing; the grep re-run on the HEAD of 22 Dec 2026 found no caller):
+  `google_credentials.py` (`object_.unveil_prefs_googlecreds`,
+  `open_prefs_panel.unveil_googlecreds`; measured: the module was not even
+  imported by the add-on), `EMdb_excel.py` (`open_prefs_panel.em_tools`,
+  `load.emdb_xlsx`, the EMdb xlsx before the mappings, with its scene property
+  `EMdb_xlsx_filepath`), `graph2geometry.py` (`object.create_graph_geometry`),
+  `debug_graph_connections.py` (`em.debug_graph_connections`),
+  `operators/update_graph.py` (`em.update_graph`), `operators/save_template.py`
+  (`emtools.save_stratigraphy_template`, `emtools.save_em_paradata_template`),
+  and two classes taken out of live files:
+  `proxy_to_rm_projection/update_proxy_colors.py`
+  (`proxy_projection.update_proxy_colors`) and
+  `visual_manager/benchmark_property_functions.py`
+  (`visual.benchmark_property_functions`; the header menu's
+  `em.benchmark_property_functions` is another operator and stays). The 27
+  «to be confirmed» of PX4 § B.3 stay where they are.
