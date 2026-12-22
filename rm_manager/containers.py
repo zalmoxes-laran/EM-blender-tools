@@ -913,6 +913,19 @@ def add_mesh_to_container(context, container, mesh_obj) -> Tuple[bool, str]:
             _gn.add_member(graph, container.group_node_id, rm_id)
     # E.D. 23 Oct 2026 · the container's default epochs, ADDED to the mesh's
     default = [e.name for e in getattr(container, "epochs", ()) if e.name]
+    if default and graph is not None:
+        # MICRO EMT-D · D8: the container's epochs are names, the graph's are
+        # nodes. A container serving two graphs carries epochs the active
+        # graph does not have: the mesh gets them in the scene, not in the
+        # graph — said in the Log, not left to be found.
+        ep_names = {getattr(n, "name", "") for n in graph.nodes
+                    if getattr(n, "node_type", "") == "EpochNode"}
+        missing = [e for e in default if e not in ep_names]
+        if missing:
+            _em_log(f"[RM containers] {container.label!r}: {mesh_obj.name} — "
+                    f"{len(missing)} epoch(s) of the container not in the active "
+                    f"graph {getattr(graph, 'graph_id', '')}: "
+                    + ", ".join(missing), "WARNING")
     if default:
         try:
             from .operators import assign_epochs

@@ -2023,7 +2023,8 @@ class SET_materials_using_epoch_list(Operator):
         from ..functions import (
             check_material_presence,
             em_setup_mat_cycles,
-            consolidate_epoch_material_presence
+            consolidate_epoch_material_presence,
+            epoch_material_name,
         )
         from ..functions import is_graph_available as check_graph
         from ..operators.addon_prefix_helpers import node_name_to_proxy_name
@@ -2033,12 +2034,12 @@ class SET_materials_using_epoch_list(Operator):
 
         scene = context.scene
         epochs = scene.em_tools.epochs.list
-        mat_prefix = "ep_"
         applied_count = 0
 
         # Create/update epoch materials
         for epoch in epochs:
-            matname = mat_prefix + epoch.name
+            # D6 · ep_<code>.<name>, the graph's code as the proxies have it
+            matname = epoch_material_name(epoch.name, context, active_graph)
             mat = consolidate_epoch_material_presence(matname)
             R = epoch.epoch_RGB_color[0]
             G = epoch.epoch_RGB_color[1]

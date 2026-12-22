@@ -1949,6 +1949,26 @@ def consolidate_epoch_material_presence(matname):
         epoch_mat = bpy.data.materials[matname]
     return epoch_mat
 
+def epoch_material_name(epoch_name, context=None, graph=None):
+    """MICRO EMT-D · D6. The material of an epoch: ``ep_<code>.<name>``,
+    qualified by the graph code like the proxies are, so «Età romana» of
+    graph A and «Età romana» of graph B are two materials with their own
+    colours. A graph without a code keeps the bare ``ep_<name>``. Every
+    reader asks ``startswith("ep_")``, so both forms — and an old .blend
+    with ``ep_<name>`` — are still read as epoch materials."""
+    code = None
+    try:
+        if graph is not None:
+            from .graph_code import graph_code_of
+            code = graph_code_of(graph)
+        if not code:
+            from .operators.addon_prefix_helpers import get_active_graph_code
+            code = get_active_graph_code(context)
+    except Exception:  # noqa: BLE001 — the bare name is always a valid name
+        code = None
+    return f"ep_{code}.{epoch_name}" if code else f"ep_{epoch_name}"
+
+
 def set_materials_using_epoch_list(context):
     """
     Set materials for proxies based on their epoch assignments.
@@ -1961,11 +1981,11 @@ def set_materials_using_epoch_list(context):
     active_graph = graph if graph_exists else None
     
     scene = context.scene 
-    mat_prefix = "ep_"
     
     epochs = scene.em_tools.epochs.list
     for epoch in epochs:
-        matname = mat_prefix + epoch.name
+        # D6 · ep_<code>.<name>: homonymous epochs of two graphs, two materials
+        matname = epoch_material_name(epoch.name, context, active_graph)
         mat = consolidate_epoch_material_presence(matname)
         R = epoch.epoch_RGB_color[0]
         G = epoch.epoch_RGB_color[1]
