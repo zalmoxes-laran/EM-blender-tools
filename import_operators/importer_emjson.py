@@ -57,17 +57,22 @@ class EM_import_emjson(bpy.types.Operator, ImportHelper):
             # confirm first so live-sync / unsaved edits are not lost silently.
             # Q4 · and the versions added here, counted and named
             lost = ""
+            what = "this graph"
             if self.file_index < len(context.scene.em_tools.graphml_files):
+                row = context.scene.em_tools.graphml_files[self.file_index]
                 from ..sync_manager.asset_versions import reload_warning
-                lost = reload_warning(
-                    context.scene.em_tools.graphml_files[self.file_index].name)
+                lost = reload_warning(row.name)
+                # MICRO EMT-D · D4: the dialog names what it reloads — this
+                # row's graph only; the file's other graphs stay as they are
+                what = (f"graph {row.graph_code or row.name} from "
+                        f"{os.path.basename(bpy.path.abspath(row.graphml_path)) or 'its file'}")
             return context.window_manager.invoke_confirm(
                 self, event,
-                title="Reload graph from disk?",
-                message=(lost or
-                         "Reloading replaces the in-memory graph with the file "
-                         "on disk. Unsaved changes (including live-sync edits) "
-                         "will be lost. Save first if you want to keep them."),
+                title=f"Reload {what}?",
+                message=(f"Reloads only {what}: its unsaved changes (including "
+                         f"live-sync edits) will be lost. The other graphs of "
+                         f"the file stay as they are in memory. "
+                         + (lost or "Save first if you want to keep them.")),
                 confirm_text="Reload")
         return ImportHelper.invoke(self, context, event)
 
@@ -132,6 +137,15 @@ class EM_import_emjson(bpy.types.Operator, ImportHelper):
                 show_popup_message(context, "Graph already open", msg, "ERROR")
             return {"CANCELLED"}
 
+        # MICRO EMT-D · D4: a row's 🔄 replaces THAT member only. The file is
+        # read whole (the container is one document), and every other graph
+        # already in memory — the file's other members and its shelf — is put
+        # back as it was, unsaved edits included.
+        kept_in_memory = {}
+        if self.file_index >= 0:
+            _row_gid = em_tools.graphml_files[self.file_index].name
+            kept_in_memory = {g: obj for g, obj in multi_graph_manager.graphs.items()
+                              if g != _row_gid}
         try:
             container, warnings = import_container_from_emjson(bpy.path.abspath(path))
         except Exception as exc:  # noqa: BLE001
@@ -139,6 +153,18 @@ class EM_import_emjson(bpy.types.Operator, ImportHelper):
             if not bpy.app.background:      # a popup has no window to open in -b
                 show_popup_message(context, "Import Error", str(exc), "ERROR")
             return {"CANCELLED"}
+        if kept_in_memory:
+            for g in list(container.graphs):
+                if g in kept_in_memory:
+                    container.graphs[g] = kept_in_memory[g]
+                    multi_graph_manager.graphs[g] = kept_in_memory[g]
+            shelf = getattr(container, "shelf", None)
+            if shelf is not None and shelf.graph_id in kept_in_memory:
+                container.shelf = kept_in_memory[shelf.graph_id]
+                multi_graph_manager.graphs[shelf.graph_id] = container.shelf
+            print(f"[em.json import] reloaded {_row_gid} only; "
+                  f"{sum(1 for g in container.graphs if g != _row_gid)} other "
+                  f"graph(s) of the file kept as they are in memory")
         graph_origins.remember(target_origin.path, container)
         # MICRO-PL12 (W9) · the community packages: what the file declares plus
         # what this computer has installed (EMStudio's rule, W6) becomes the
