@@ -1585,12 +1585,17 @@ class EM_select_list_item(Operator):
         graph_exists, graph = check_graph(context)
         active_graph = graph if graph_exists else None
         
-        select_list_element_from_obj_proxy(
+        # MICRO EMT-D · D3: a proxy of another loaded graph activates that
+        # graph; a prefix no loaded graph has selects nothing, and says so
+        said = select_list_element_from_obj_proxy(
             obj, 
             self.list_type,
             context=context,
-            graph=active_graph  # ✅ Passa il graph
+            graph=active_graph,  # ✅ Passa il graph
+            follow_graph=True,
         )
+        if said:
+            self.report({'WARNING'}, said)
         
         return {'FINISHED'}
 

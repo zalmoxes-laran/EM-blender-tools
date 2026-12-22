@@ -818,7 +818,27 @@ def select_3D_obj(node_name, context=None, graph=None):
     else:
         print(f"Warning: Object '{proxy_name}' not found in scene")
 
-def select_list_element_from_obj_proxy(obj, list_type, context=None, graph=None):
+def _proxy_graph_row(obj_name, scene):
+    """MICRO EMT-D · D3. Whose graph is this proxy? Returns
+    ``(prefix, row_index)``: ``prefix`` is the part before the first dot
+    (``""`` when there is none), ``row_index`` the row of the loaded graph
+    whose code it is (-1 when no loaded graph has that code)."""
+    if "." not in obj_name:
+        return "", -1
+    prefix = obj_name.split(".", 1)[0]
+    try:
+        from s3dgraphy import get_graph
+    except Exception:  # noqa: BLE001
+        get_graph = None
+    for i, row in enumerate(scene.em_tools.graphml_files):
+        if row.graph_code and row.graph_code == prefix and (
+                get_graph is None or get_graph(row.name) is not None):
+            return prefix, i
+    return prefix, -1
+
+
+def select_list_element_from_obj_proxy(obj, list_type, context=None, graph=None,
+                                       follow_graph=False):
     """
     Seleziona l'elemento nella lista a partire dal proxy 3D.
     
@@ -827,15 +847,58 @@ def select_list_element_from_obj_proxy(obj, list_type, context=None, graph=None)
         list_type: Il tipo di lista (es. "em_list")
         context: Contesto Blender (opzionale)
         graph: Istanza del grafo (opzionale)
+        follow_graph: MICRO EMT-D · D3 — when the proxy's prefix is the code
+            of ANOTHER loaded graph, activate that graph and select there
+            (the operator does; a panel draw must not, and passes False).
+
+    Returns a short line saying what happened when nothing was selected
+    because of the graph (``""`` otherwise): the operator reports it.
+
+    The proxy names are qualified by the graph code (``BBB.US1``): the code
+    says which graph, the rest which unit. Before D3 the prefix was dropped
+    and ``BBB.US1`` selected US1 of whatever graph was active.
     """
     
     if context is None:
         context = bpy.context
         
     scene = context.scene
-    
+
+    # D3 · the prefix names the graph
+    node_name = None
+    prefix, row_i = _proxy_graph_row(obj.name, scene)
+    em_tools = scene.em_tools
+    active_i = em_tools.active_file_index
+    active_code = (em_tools.graphml_files[active_i].graph_code
+                   if 0 <= active_i < len(em_tools.graphml_files) else "")
+    if prefix and row_i >= 0 and row_i != active_i and prefix != active_code:
+        other = em_tools.graphml_files[row_i]
+        if not follow_graph:
+            return (f"'{obj.name}' belongs to graph {prefix} ({other.name}), "
+                    f"not to the active one")
+        bpy.ops.em.graph_activate(index=row_i)
+        graph = None            # the lists are now the other graph's
+    elif prefix and row_i < 0 and prefix != active_code:
+        # a dot in a bare name (``D.01``) is not a prefix: the whole name may
+        # still be a unit of the active graph
+        whole = obj.name
+        bare_hit = False
+        try:
+            _lists = {"em_list": em_tools.stratigraphy.units,
+                      "epoch_list": em_tools.epochs.list}
+            coll = _lists.get(list_type)
+            bare_hit = coll is not None and any(it.name == whole for it in coll)
+        except Exception:  # noqa: BLE001
+            bare_hit = False
+        if not bare_hit:
+            # said by the operator's report (a popup from -b crashes Blender)
+            return (f"'{obj.name}': {prefix!r} is not the code of any loaded "
+                    f"graph — nothing selected")
+        node_name = whole
+
     # Ottieni il nome del nodo dal nome del proxy (rimuove prefisso)
-    node_name = proxy_name_to_node_name(obj.name, context=context, graph=graph)
+    if node_name is None:
+        node_name = proxy_name_to_node_name(obj.name, context=context, graph=graph)
     
     # Mappa delle liste supportate -> (getter lista, oggetto che contiene l'indice, nome attributo indice)
     list_registry = {
