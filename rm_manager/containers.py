@@ -981,7 +981,12 @@ def remove_mesh_from_container(context, container, mesh_name: str,
         mesh_obj2 = bpy.data.objects.get(mesh_name)
         rm_id2 = mesh_obj2.get("em_rm_node_id", "") if mesh_obj2 else ""
         if graph2 is not None and rm_id2:
-            _gn.remove_member(graph2, container.group_node_id, rm_id2)
+            if _gn.remove_member(graph2, container.group_node_id, rm_id2):
+                # D1 · an explicit removal, and the Log says it
+                _em_log(f"[RM containers] {container.label or container.doc_name!r}: "
+                        f"1 membership dropped from the graph "
+                        f"({mesh_name} → {rm_id2}), removed from the container",
+                        "WARNING")
     return True
 
 
@@ -1047,17 +1052,25 @@ def bootstrap_legacy_container_if_needed(context) -> None:
 
 
 def sync_rm_containers(context) -> None:
-    """Full sanitisation pass — explicitly user-triggered via the
-    ``rmcontainer.sync`` operator. NOT called on panel draw (it walks
-    every mesh in every container and would slow the UI down).
+    """Full sanitisation pass — reached from the ``rmcontainer.sync``
+    operator AND before every em.json Save
+    (:func:`project_containers_before_save`). NOT called on panel draw (it
+    walks every mesh in every container and would slow the UI down).
 
     - For each container, drop mesh entries whose Blender object has
       been deleted. Each drop emits a :class:`RMContainerWarning` so
-      the user is told which mesh went missing.
+      the user is told which mesh went missing. This is the SCENE list
+      only: the graph keeps the model's membership (MICRO EMT-D, D1).
     - Refresh cached ``doc_name`` for each container from the graph.
     - Runs :func:`bootstrap_legacy_container_if_needed` at the end so
       a manual sync also seeds the Legacy container when nothing has
       been imported yet.
+    - Reconciles the groups already projected — and NEVER removes from the
+      graph a member whose object is not in this scene: a scene that does
+      not hold a model says nothing about where it belongs. Members leave
+      a group only by an explicit gesture (removing the mesh from the
+      container, or a mesh in the scene that is not in the container), and
+      the Log says how many.
     """
     scene = context.scene
     _graph_info, graph = _active_graph(context)
@@ -1084,10 +1097,12 @@ def sync_rm_containers(context) -> None:
 
     # 3. EM16-RMNG · reconcile the graph projection with the containers.
     #
-    # HERE and not on load, and the distinction is the requirement: this
-    # function is reached ONLY from the `rmcontainer.sync` operator — a button
-    # — never from a panel draw and never from a file load. Opening a .blend
-    # therefore never rewrites the graph.
+    # HERE and not on load: this function is reached from the `rmcontainer.sync`
+    # operator (a button) and before an em.json Save — never from a panel draw
+    # and never from a file load. Opening a .blend therefore never rewrites the
+    # graph, and the Save never drops a member whose object this scene lacks
+    # (MICRO EMT-D, D1: TempluMare opened in an empty scene and saved lost 97
+    # memberships out of 97).
     #
     # `project_containers` is what creates the MISSING groups, and it is a
     # second, separate button (`rmcontainer.project`): a sync on a project
@@ -1136,10 +1151,14 @@ def reconcile_container_groups(context, create_missing: bool = False) -> dict:
             label=container.label or container.doc_name or gid,
             model_node_ids=model_ids,
             doc_node_id=container.doc_node_id,
+            keep=members_without_object(scene, graph, gid),
         )
         esito["created"] += 1 if rapporto["created"] else 0
         esito["added"] += len(rapporto["added"])
         esito["removed"] += len(rapporto["removed"])
+        esito["kept"] = esito.get("kept", 0) + len(rapporto.get("kept") or [])
+        _say_kept_and_removed(container.label or container.doc_name or gid,
+                              rapporto, f" (group {gid})")
         esito["refused"] += len(rapporto["refused"])
         esito["unknown"] += len(rapporto.get("unknown") or [])
         # A model the graph says belongs to ANOTHER group: reported, not
@@ -1168,6 +1187,37 @@ def reconcile_container_groups(context, create_missing: bool = False) -> dict:
                 (container.label or container.doc_name or "<unnamed>",
                  len(ignoti)))
     return esito
+
+
+def members_without_object(scene, graph, group_node_id) -> List[str]:
+    """MICRO EMT-D · D1. The members of the graph group that have NO object in
+    this scene (by ``em_rm_node_id``, rm_list, the legacy ``<name>_model`` or
+    the node name — the resolution :func:`check_containers_on_open` uses).
+    These are what a reconciliation must keep: the scene says nothing about
+    them."""
+    if graph is None or not group_node_id:
+        return []
+    by_prop = {}
+    for obj in bpy.data.objects:
+        rid = obj.get("em_rm_node_id", "")
+        if rid:
+            by_prop.setdefault(rid, obj)
+    return [m for m in _gn.members_of(graph, group_node_id)
+            if _object_for_model(scene, graph, m, by_prop) is None]
+
+
+def _say_kept_and_removed(label, rapporto, where=""):
+    """D1 · the Log always says how many memberships were kept and dropped."""
+    kept = rapporto.get("kept") or []
+    removed = rapporto.get("removed") or []
+    if kept:
+        _em_log(f"[RM containers] {label!r}: {len(kept)} membership(s) kept "
+                f"in the graph{where} — their model has no object in this "
+                f"scene", "WARNING")
+    if removed:
+        _em_log(f"[RM containers] {label!r}: {len(removed)} membership(s) "
+                f"dropped from the graph{where} — the mesh is in the scene "
+                f"and no longer in the container", "WARNING")
 
 
 def _container_model_ids(scene, graph, container) -> List[str]:
@@ -1228,12 +1278,19 @@ class _ContainerView:
     """A container as ``group_nodes`` reads it: the PropertyGroup's fields plus
     the model ids resolved against ONE graph."""
 
-    def __init__(self, container, model_node_ids):
+    def __init__(self, container, model_node_ids, scene=None):
         self.item = container
         self.label = container.label or container.doc_name or ""
         self.doc_node_id = container.doc_node_id
         self.group_node_id = container.group_node_id
         self.model_node_ids = model_node_ids
+        self._scene = scene
+
+    def keep_node_ids(self, graph, group_node_id):
+        """D1 · the members ``project_all`` must not remove."""
+        if self._scene is None:
+            return []
+        return members_without_object(self._scene, graph, group_node_id)
 
 
 def _em_log(message, level="INFO"):
@@ -1248,8 +1305,10 @@ def project_containers_before_save(context, graph_ids) -> dict:
     """MICRO-EMTOOLS-CONTENITORI · before an em.json is written, every container
     of the scene is in the graphs that file carries.
 
-    1. :func:`sync_rm_containers` — the sanitisation pass (missing meshes out,
-       with a warning each) and the reconciliation of what is already projected;
+    1. :func:`sync_rm_containers` — the sanitisation pass (missing meshes out
+       of the SCENE list, with a warning each) and the reconciliation of what
+       is already projected; a member whose object is not in this scene stays
+       in the graph (MICRO EMT-D, D1);
     2. for each graph being written, :func:`group_nodes.project_all` — every
        container that concerns it is reconciled, the missing groups CREATED.
 
@@ -1281,7 +1340,8 @@ def project_containers_before_save(context, graph_ids) -> dict:
         try:
             for c in scene.rm_containers:
                 _seat_by_place(context, graph, c)
-            viste = [_ContainerView(c, _container_model_ids(scene, graph, c))
+            viste = [_ContainerView(c, _container_model_ids(scene, graph, c),
+                                    scene=scene)
                      for c in scene.rm_containers]
             fatti = _gn.project_all(graph, viste)
         except Exception as exc:                        # noqa: BLE001
@@ -1313,20 +1373,20 @@ def project_containers_before_save(context, graph_ids) -> dict:
             esito["created"] += 1 if rapporto["created"] else 0
             esito["added"] += len(rapporto["added"])
             esito["removed"] += len(rapporto["removed"])
+            esito["kept"] = esito.get("kept", 0) + len(rapporto.get("kept") or [])
             esito["refused"] += len(rapporto["refused"])
             esito["unknown"] += len(rapporto.get("unknown") or [])
             for rm_id in rapporto["refused"]:
                 _add_warning(scene, vista.label or "<unnamed>",
                              f"{rm_id} (already in another group in the graph)")
-            if rapporto["removed"]:
-                _em_log(f"[RM containers] {vista.label!r}: "
-                        f"{len(rapporto['removed'])} membership(s) dropped from "
-                        f"the graph — not in the container", "WARNING")
+            _say_kept_and_removed(vista.label or group_id, rapporto,
+                                  f" {gid} (group {group_id})")
     if esito["groups"]:
         _em_log(f"[RM containers] before save: {esito['groups']} group(s) in "
                 f"{esito['graphs']} graph(s), {esito['created']} created, "
                 f"{esito['added']} membership(s) added, {esito['removed']} "
-                f"dropped, {esito['refused']} refused, {esito['unknown']} "
+                f"dropped, {esito.get('kept', 0)} kept (no object in this "
+                f"scene), {esito['refused']} refused, {esito['unknown']} "
                 f"model(s) unknown to the graph", "WARNING"
                 if (esito["refused"] or esito["unknown"]) else "INFO")
     return esito

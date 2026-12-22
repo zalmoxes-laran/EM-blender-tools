@@ -309,7 +309,7 @@ def test_RECONCILE_aggiunge_cio_che_manca_e_toglie_cio_che_non_c_e_piu():
     r2 = gn.reconcile_container(g, "D01_rmgroup", "Survey 2015",
                                 ["rm1", "rm2"], doc_node_id="D01")
     assert r2 == {"created": False, "added": [], "removed": [], "refused": [],
-                  "unknown": [], "doc_attached": False}
+                  "unknown": [], "kept": [], "doc_attached": False}
 
     #: la lista cambia → lo specchio segue
     r3 = gn.reconcile_container(g, "D01_rmgroup", "Survey 2015",
@@ -349,7 +349,20 @@ def test_RECONCILE_non_tocca_gli_archi_d_epoca():
 def test_RECONCILE_SENZA_GRAFO_non_esplode():
     assert gn.reconcile_container(None, "GRP", "x", ["rm1"]) == {
         "created": False, "added": [], "removed": [], "refused": [],
-        "unknown": [], "doc_attached": False}
+        "unknown": [], "kept": [], "doc_attached": False}
+
+
+def test_RECONCILE_KEEP_non_toglie_i_membri_senza_oggetto():
+    """MICRO EMT-D · D1: un modello che la scena non ha non esce dal gruppo
+    al Save; esce solo quello che la scena ha e il contenitore no."""
+    g = _scena()
+    gn.reconcile_container(g, "D01_rmgroup", "Survey 2015",
+                           ["rm1", "rm2", "rm3"], doc_node_id="D01")
+    r = gn.reconcile_container(g, "D01_rmgroup", "Survey 2015", ["rm1"],
+                               doc_node_id="D01", keep=["rm2"])
+    assert r["kept"] == ["rm2"]
+    assert r["removed"] == ["rm3"]
+    assert set(gn.members_of(g, "D01_rmgroup")) == {"rm1", "rm2"}
 
 
 # ═══ 6 · DALLA SELEZIONE 3D AL NODO DI GRUPPO ═══════════════════════════════

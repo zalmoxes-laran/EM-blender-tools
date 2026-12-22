@@ -279,7 +279,7 @@ def remove_group(graph, group_node_id):
 
 
 def reconcile_container(graph, group_node_id, label, model_node_ids,
-                        doc_node_id="", description=""):
+                        doc_node_id="", description="", keep=()):
     """Make the graph agree with the container. Returns a report dict.
 
     Direction of travel is one-way and deliberate: ``model_node_ids`` (derived
@@ -296,13 +296,20 @@ def reconcile_container(graph, group_node_id, label, model_node_ids,
                        several groups); the key stays for the callers
         unknown        member ids the graph does not have — a divergence
                        between scene and graph, reported and not written
+        kept           member ids NOT removed although not in
+                       ``model_node_ids``, because they are in ``keep``
         doc_attached   the Document→group edge was added
+
+    ``keep`` (MICRO EMT-D, D1): the members the caller has no right to
+    remove — the models whose object is not in this scene. A scene that
+    does not hold a model says nothing about whether it belongs to the
+    group; the graph keeps what it has, and the caller says how many.
 
     A model that is also in ANOTHER group is added here too, and stays
     there: several containers may share a mesh (E.D., 23 Oct 2026).
     """
     report = {"created": False, "added": [], "removed": [], "refused": [],
-              "unknown": [], "doc_attached": False}
+              "unknown": [], "kept": [], "doc_attached": False}
     if graph is None or not group_node_id:
         return report
     _node, created = ensure_group(graph, group_node_id, label, description)
@@ -324,8 +331,12 @@ def reconcile_container(graph, group_node_id, label, model_node_ids,
         if add_member(graph, group_node_id, m):
             report["added"].append(m)
 
+    keep = set(keep or ())
     for m in presenti:
         if m not in voluti:
+            if m in keep:
+                report["kept"].append(m)
+                continue
             if remove_member(graph, group_node_id, m):
                 report["removed"].append(m)
 
@@ -443,8 +454,12 @@ def project_all(graph, containers):
         label = getattr(c, "label", "") or ""
         gid = (getattr(c, "group_node_id", "") or ""
                or group_node_id_for(label, doc))
+        keep = getattr(c, "keep_node_ids", None) or ()
+        if callable(keep):
+            keep = keep(graph, gid)
         report = reconcile_container(graph, gid, label=label or gid,
-                                     model_node_ids=models, doc_node_id=doc)
+                                     model_node_ids=models, doc_node_id=doc,
+                                     keep=keep)
         out.append((c, gid, report))
     return out
 
