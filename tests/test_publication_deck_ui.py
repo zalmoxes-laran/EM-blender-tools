@@ -155,19 +155,22 @@ def test_il_pannello_NON_e_chiuso_di_default():
     assert "DEFAULT_CLOSED" not in _SORGENTE
 
 
-def test_e_nella_postazione_Delivery():
+def test_e_nella_postazione_Exchange():
     """T1 (E.D., 5 ott 2026) · il Deck è il 3D che esce. EMT-B (E.D., 22 dic
     2026): una scheda «EM» e quattro postazioni; il Deck è il primo figlio di
     Delivery, l'uscita, dopo la consegna dei proxy, la stanza e gli export che
     Delivery disegna da sé. Files è nell'officina (Model Workshop). L'Export
     Manager non è più un pannello (gli export sono dialoghi di EM ▸ Export,
-    ridisegnati anche in Delivery)."""
+    ridisegnati anche in Delivery). EMT-E (E.D., 22 dic 2026): Delivery
+    diventa Exchange, «Lo scambio»; Files, lo Scaffale e Project storage vi
+    arrivano dall'officina e il Deck viene dopo di loro, prima degli export."""
     assert 'bl_category = "EM"' in _SORGENTE
-    assert 'bl_parent_id = "EM_PT_ws_delivery"' in _SORGENTE
-    assert "bl_order = 1" in _SORGENTE
+    assert 'bl_parent_id = "EM_PT_ws_exchange"' in _SORGENTE
+    assert "bl_order = 4" in _SORGENTE
     files = (_REPO / "resources_tab" / "ui.py").read_text()
     assert 'bl_category = "EM"' in files
-    assert 'bl_parent_id = "EM_PT_ws_model_workshop"' in files
+    assert 'bl_parent_id = "EM_PT_ws_exchange"' in files
+    assert 'bl_parent_id = "EM_PT_ws_model_workshop"' not in files
     assert not (_REPO / "export_manager" / "panel.py").exists()
 
 

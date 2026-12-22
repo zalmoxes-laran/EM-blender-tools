@@ -225,10 +225,13 @@ def one_row_per_asset(graph, rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]
             master["versions"] = f"{len(versions)} version{'s' if len(versions) != 1 else ''}"
         held = _web().object_of(graph, master["id"]) if _web().is_datablock(graph, master["id"]) else ""
         master["file"] = held or master["file"]
-        master["state"] = used_row.get("state") or master.get("state") or ""
+        # EMT-E · the master's own state, before the row takes the state of
+        # the version in use (the card said «both» for a master only on disk)
+        own = master.get("state") or ""
+        master["state"] = used_row.get("state") or own
         master["use_id"] = used_row["id"]
         members = [{"id": master["id"], "master": True, "in_use": used == master["id"],
-                    "state": by_id[master["id"]].get("state") or "",
+                    "state": own,
                     "text": "in the .blend" if held else "master"}]
         for e in versions:
             row = by_id.get(e["id"]) or {}
@@ -642,6 +645,13 @@ def _classes():  # pragma: no cover — bpy
             rows = list((file_states.ULTIMI.get("bucket") or {}).values())
             root = file_states.project_root(context)
             protect = [os.path.join(root, ".em_cache")] if root else []
+            # EMT-E · the cache beside the .blend is never freed either (it is
+            # what «Keep on this computer» and every upload fill)
+            try:
+                from .asset_versions import CACHE_DIR, cache_folder
+                protect.append(os.path.join(cache_folder(), CACHE_DIR))
+            except Exception:  # noqa: BLE001
+                pass
             return api.plan_free_local(graph, rows, protect=protect) if ok and graph else []
 
         def invoke(self, context, event):

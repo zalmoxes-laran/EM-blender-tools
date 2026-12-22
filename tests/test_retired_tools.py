@@ -79,7 +79,7 @@ def test_every_entry_has_two_texts_a_tool_and_a_link(r):
     assert r.emstudio_doc.startswith(RT.EMSTUDIO_DOC) and r.emstudio_doc.endswith(".html")
     assert r.panels and r.operators
     assert r.box_in in ("EM_PT_ws_graph_time", "EM_PT_ws_model_workshop",
-                        "EM_PT_ws_refinement", "EM_PT_ws_delivery")
+                        "EM_PT_ws_refinement", "EM_PT_ws_exchange")
     assert r.state in (RT.DISABLED, RT.REMOVED) and r.gone_in
 
 
@@ -166,6 +166,18 @@ def test_the_settings_of_the_removed_tools_stay_registered():
     assert "from .areale_engine.settings import SurfaceArealeSettings" in props
     for name in ("proxy_box: PointerProperty(", "surface_areale: PointerProperty("):
         assert name in props, name
+
+
+def test_the_shelf_box_is_in_Exchange_where_its_panel_went():
+    """EMT-E (E.D. 22 Dec 2026): the Shelf panel left the Model Workshop for
+    Exchange, beside Files; its registry entry follows it. Nobody names the
+    old workstation Delivery any more."""
+    assert RT.entry("shelf").box_in == "EM_PT_ws_exchange"
+    assert 'bl_parent_id = "EM_PT_ws_exchange"' in \
+        (_REPO / "shelf_tool" / "ui.py").read_text()
+    stale = [rel for rel, text in _live_sources()
+             if "EM_PT_ws_delivery" in _strip_comments(text)]
+    assert not stale, stale
 
 
 def test_the_poll_message_is_short_and_says_where():

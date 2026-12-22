@@ -128,7 +128,7 @@ def test_E_LA_TAB_E_UNA_SOLA():
 POSTAZIONI = (("EM_PT_ws_graph_time", "Graph & Time"),
               ("EM_PT_ws_model_workshop", "Model Workshop"),
               ("EM_PT_ws_refinement", "Refinement"),
-              ("EM_PT_ws_delivery", "Delivery"))
+              ("EM_PT_ws_exchange", "Exchange"))
 
 #: EMT-B · ogni pannello vivo → la sua postazione, nell'ordine del MICRO
 FIGLI = {
@@ -136,13 +136,16 @@ FIGLI = {
                             "CF_PT_CronoFilterPanel", "VIEW3D_PT_activity_manager",
                             "VIEW3D_PT_ParadataPanel", "VIEW3D_PT_visual_panel",
                             "VIEW3D_PT_EM_GraphInfo"],
+    #: EMT-E · l'officina produce: RM, (Asset versions), proiezione, georef.
     "EM_PT_ws_model_workshop": ["VIEW3D_PT_RM_Manager", "VIEW3D_PT_proxy_projection_panel",
-                                "EM_PT_resources", "EM_PT_project_storage", "EM_PT_georef",
-                                "EM_PT_shelf"],
+                                "EM_PT_georef"],
     "EM_PT_ws_refinement": ["VIEW3D_PT_proxy_offset", "VIEW3D_PT_RMDoc_Manager",
                             "VIEW3D_PT_Anastylosis_Manager", "VIEW3D_PT_3DDocumentManager",
                             "EM_PT_retired_in_refinement"],
-    "EM_PT_ws_delivery": ["VIEW3D_PT_em_publication_deck"],
+    #: EMT-E · lo scambio: (EMStudio e la stanza nel corpo), Files, Scaffale,
+    #: Project storage, Publication Deck, gli export ultimi
+    "EM_PT_ws_exchange": ["EM_PT_resources", "EM_PT_shelf", "EM_PT_project_storage",
+                          "VIEW3D_PT_em_publication_deck", "EM_PT_exchange_exports"],
 }
 
 
@@ -171,13 +174,15 @@ def test_OGNI_PANNELLO_VIVO_E_FIGLIO_DELLA_POSTAZIONE_GIUSTA_nell_ordine():
 
 def test_LE_POSTAZIONI_PARLANO_ITALIANO_dal_sistema_di_traduzione():
     src = (_REPO / "workstations.py").read_text()
-    for it in ("Il grafo e il tempo", "L'officina del modello", "La rifinitura", "L'uscita"):
+    for it in ("Il grafo e il tempo", "L'officina del modello", "La rifinitura", "Lo scambio"):
         assert f'"{it}"' in src, it
     assert "bpy.app.translations.register(__name__, blender_dict())" in src
 
 
-def test_LA_DELIVERY_ridisegna_comandi_che_esistono():
-    """Nessun operatore nuovo: consegna dei proxy, la stanza, gli export."""
+def test_EXCHANGE_ridisegna_comandi_che_esistono():
+    """Nessun operatore nuovo: consegna dei proxy, la stanza, gli export.
+    EMT-E: era Delivery; il corpo disegna EMStudio e poi la stanza, gli
+    export sono l'ultimo figlio."""
     src = _codice((_REPO / "workstations.py").read_text())
     for op in ("em.proxies_write_files", "em.proxies_send_to_emstudio",
                "draw_place_commands", "draw_mode_row", 'menu_contents("EM_MT_export")'):
@@ -186,6 +191,21 @@ def test_LA_DELIVERY_ridisegna_comandi_che_esistono():
     strat = _codice((_REPO / "stratigraphy_manager" / "ui.py").read_text())
     assert "em.proxies_write_files" not in strat
     assert "em.proxies_send_to_emstudio" not in strat
+    #: EMT-E · nel corpo di Exchange: prima EMStudio, poi la stanza
+    i = src.index("class EM_PT_ws_exchange(")
+    corpo = src[i:min(src.index("\nclass ", i + 10), src.index("\ndef ", i + 10))]
+    assert corpo.index("_draw_proxies(layout, context)") < \
+        corpo.index("_draw_room(layout, context)")
+    assert "_draw_exports" not in corpo, "gli export sono l'ultimo figlio"
+
+
+def test_L_OFFICINA_PRODUCE_files_e_project_storage_sono_nello_scambio():
+    """EMT-E (E.D., 22 dic 2026): Files e Project storage sono input/output."""
+    officina = [n for n, p in PANNELLI.items()
+                if p["parent"] == "EM_PT_ws_model_workshop"]
+    for via in ("EM_PT_resources", "EM_PT_project_storage", "EM_PT_shelf"):
+        assert via not in officina, via
+        assert PANNELLI[via]["parent"] == "EM_PT_ws_exchange", via
 
 
 def test_GRAPHML_RESTA_IN_IMPORT_IN_FONDO_segnato_deprecato():
@@ -276,7 +296,8 @@ def test_NESSUN_PANNELLO_E_SPARITO_NEL_TRASLOCO():
     for r in rt.REGISTRY:
         if r.state == rt.DISABLED:
             assert set(r.panels) <= set(PANNELLI), r.panels
-    assert len(PANNELLI) == 27, sorted(PANNELLI)
+    #: EMT-E: 28, gli export di Exchange sono diventati il suo ultimo figlio
+    assert len(PANNELLI) == 28, sorted(PANNELLI)
     assert "VIEW3D_PT_em_sync" not in PANNELLI
     for gone in ("EM_PT_scene_contents", "EM_PT_scene_space", "EM_PT_proxy_surface_tools",
                  "EMTOOLS_PT_conflict_resolution"):
@@ -368,7 +389,8 @@ def test_IL_PANNELLO_NON_SI_CHIAMA_PIU_COME_LA_SUA_TAB():
     # project's settings are «Project storage», closed, below it
     assert p["label"] == "Files", p["label"]
     assert PANNELLI["EM_PT_project_storage"]["label"] == "Project storage"
-    assert p["categoria"] == "EM"  # EMT-B: in the Model Workshop
+    assert p["categoria"] == "EM"
+    assert p["parent"] == "EM_PT_ws_exchange"  # EMT-E: era nell'officina
     assert p["label"] != p["categoria"]
 
 
@@ -378,7 +400,7 @@ def test_LO_SHELF_E_DISABILITATO_un_riquadro_e_niente_altro():
     SOLO il riquadro «Now in EMStudio»; i suoi operatori dicono di no nel
     poll; le PropertyGroup restano registrate. Si toglie nella 1.7."""
     p = PANNELLI["EM_PT_shelf"]
-    assert p["parent"] == "EM_PT_ws_model_workshop", p
+    assert p["parent"] == "EM_PT_ws_exchange", p  # EMT-E: accanto a Files
     src = (_REPO / "shelf_tool" / "ui.py").read_text()
     i = src.index("class EM_PT_shelf")
     j = src.index("\nclasses = (", i)

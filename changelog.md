@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed — The fourth workstation is «Exchange» (MICRO EMT-E, 22 December 2026)
+- «Delivery» is now «Exchange» (Italian «Lo scambio», through Blender's translations): the boundary of Blender, in and out. `EM_PT_ws_delivery` is renamed `EM_PT_ws_exchange`; the Shelf's entry in the retired tools registry follows its panel.
+- Exchange holds, in this order: the link with EMStudio (sidecar: «Write proxy files…», «Send to EMStudio»), the room (enter, leave, «Bring into a room…»), Files (with the cache on disk and the «on the disk / only in the room» states), the Shelf beside them, Project storage, the Publication Deck, the exports (now a child panel, the last one).
+- Model Workshop keeps what produces the model: RM, Asset versions, Proxy to RM Projection, Georeferencing. Files, Project storage and the Shelf moved to Exchange. Table import and GraphML stay in the Data Tree.
+
+### Fixed — MICRO EMT-E
+- The card of a model with versions said the master was where the version in use is («Here and on the node» for a master only on the disk): the master's line keeps its own state.
+- «Free local copies» never plans the cache beside the .blend (`em_cache/`): after an upload to the room the resolver reads a file from there, and the cache copy could be freed in place of the project's file.
+
+### Tests — MICRO EMT-E
+- `blender_regression_room_cache.py` (new, offline: a fake node in the process and a local object store): Files tells «only on the disk», «only in the room» and «in both» for a proxy, an RM with LOD0/LOD1 and a reality-based model; «Keep on this computer», «Upload to the bucket», «Free local copies», «Upload to the room» and «Download the package» run through `bpy.ops` and change what they should; the cache is never freed; Files and Project storage are drawn in Exchange.
+- `test_ux_panels_layout.py`, `test_retired_tools.py`, `test_publication_deck_ui.py`, `blender_regression_multigraph.py` and `blender_inventory_where_you_work.py` follow the move.
+
 ### Fixed — The defects of the multigraph check (MICRO EMT-D, 22 December 2026)
 - D1 · Saving an em.json no longer drops the RM group memberships whose model has no object in the scene (TempluMare opened in an empty scene and saved kept 97 memberships out of 97, it lost all of them before). A member leaves a group only by an explicit gesture — removing the mesh from its container, or a mesh in the scene that is not in the container — and the Log always says how many memberships were kept and dropped.
 - D2 · Opening an em.json gives every graph row its own code, not only the active one: «Align graphs» moves the objects of the other graphs, and the qualified proxy names (`BBB.US1`) are found for every graph.

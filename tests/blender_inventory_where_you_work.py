@@ -180,16 +180,16 @@ def run():
     check("no «EM Room»", "EM Room" not in found)
     check("no panel «Where you work» (the first row of the EM Data Tree)",
           "Where you work" not in sum(found.values(), []))
-    check("EM: Graph & Time, Model Workshop, Refinement, Delivery",
-          set(found.get("EM", [])) == {"Graph & Time", "Model Workshop", "Refinement", "Delivery"},
+    check("EM: Graph & Time, Model Workshop, Refinement, Exchange",
+          set(found.get("EM", [])) == {"Graph & Time", "Model Workshop", "Refinement", "Exchange"},
           str(found.get("EM")))
     check("the EM Data Tree is in Graph & Time",
           bpy.types.VIEW3D_PT_EM_Tools_Setup.bl_parent_id == "EM_PT_ws_graph_time")
     # MICRO tre pannelli (13 Oct 2026) · Files, then Project storage (closed)
-    check("Files and Project storage are in the Model Workshop",
+    check("Files and Project storage are in Exchange (EMT-E)",
           bpy.types.EM_PT_resources.bl_label == "Files"
-          and bpy.types.EM_PT_resources.bl_parent_id == "EM_PT_ws_model_workshop"
-          and bpy.types.EM_PT_project_storage.bl_parent_id == "EM_PT_ws_model_workshop")
+          and bpy.types.EM_PT_resources.bl_parent_id == "EM_PT_ws_exchange"
+          and bpy.types.EM_PT_project_storage.bl_parent_id == "EM_PT_ws_exchange")
     check("no Export Manager, no Export statistics panel",
           not ({"Export Manager", "Export statistics"} & set(sum(found.values(), []))))
 

@@ -1568,7 +1568,7 @@ def d7():
 @case("DELIV", "La consegna dei proxy a EMStudio: Write proxy files… e Send to EMStudio")
 def deliv():
     """E.D.: «è importante che non si sia persa questa possibilità». Un grafo
-    con codice (AAA) e due proxy; le due strade di Delivery."""
+    con codice (AAA) e due proxy; le due strade di Exchange (era Delivery)."""
     import socket
     import hashlib
     reset_scene()
@@ -1585,21 +1585,21 @@ def deliv():
     a1 = cube(f"{CA}.US1", (0, 0, 0))
     a2 = cube(f"{CA}.US2", (1, 0, 0))
     g = get_graph(GA)
-    # ── i due pulsanti disegnati in Delivery ──────────────────────────────
+    # ── i due pulsanti disegnati in Exchange (era Delivery) ───────────────
     Rec.lines = []
     ws = M("workstations")
 
     class _P:
         layout = Rec()
     try:
-        ws.EM_PT_ws_delivery.draw(_P(), C)
+        ws.EM_PT_ws_exchange.draw(_P(), C)  # EMT-E: was Delivery
     except Exception as exc:  # noqa: BLE001
         Rec.lines.append(f"!! draw failed: {exc!r}")
     drawn = list(Rec.lines)
     seen["delivery_draw"] = drawn[:20]
     for op in ("em.proxies_write_files", "em.proxies_send_to_emstudio"):
         if not any(f"<{op}>" in l for l in drawn):
-            issues.append(f"{op} non disegnato in Delivery")
+            issues.append(f"{op} non disegnato in Exchange")
     # ── (1) Write proxy files… ────────────────────────────────────────────
     select_only(a1, a2)
     try:
@@ -1708,7 +1708,7 @@ def deliv():
     return out("DIFETTO" if issues else "PASSA", "H", "; ".join(issues) or
                f"Write: proxies/{CA}/US1.glb e US2.glb, digest nel grafo, stamp accanto, "
                f"il Save li porta; Send: frame proxies_sent con graph_id {GA} e 2 elementi, "
-               f"file scritti; senza sidecar il poll lo dice; tutti e due in Delivery",
+               f"file scritti; senza sidecar il poll lo dice; tutti e due in Exchange",
                seen=seen)
 
 
