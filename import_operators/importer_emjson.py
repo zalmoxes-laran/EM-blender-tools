@@ -175,9 +175,15 @@ class EM_import_emjson(bpy.types.Operator, ImportHelper):
 
         # One file entry per member, so the panel lists the project's graphs the
         # way it used to list the files. (The active one is selected below.)
+        #
+        # MICRO EMT-D · D9: the rows come out in the order of the graphs in the
+        # file, the active one included — before, it was added last and the
+        # rows read B before A. D2: every row takes ITS graph's code, not only
+        # the active one; «Align graphs», the qualified proxy names and «Change
+        # the graph's code» read `row.graph_code`, and an empty one made them
+        # look for bare names.
+        from ..graph_code import adopt_graph_code
         for member_id in container.graph_ids():
-            if member_id == gid:
-                continue
             existing = next((f for f in em_tools.graphml_files if f.name == member_id), None)
             if existing is None:
                 extra = em_tools.graphml_files.add()
@@ -187,6 +193,9 @@ class EM_import_emjson(bpy.types.Operator, ImportHelper):
                     extra.file_format = "EMJSON"
                 existing = extra
             _record_file_origin(existing, target_origin.path)
+            member_code = adopt_graph_code(container.graphs.get(member_id))
+            if member_code:
+                existing.graph_code = member_code
 
         # --- find/create the file entry for this graph -----------------------
         entry = None
@@ -217,7 +226,6 @@ class EM_import_emjson(bpy.types.Operator, ImportHelper):
         # the code the proxies are named by: the STUDY's (E.D., 11 Oct 2026),
         # else the GraphML header's, else the retired em_id — graph_code.py;
         # U4's graph.data['graph_code'] (a graph made from a table) included
-        from ..graph_code import adopt_graph_code
         code = adopt_graph_code(graph)
         if code:
             entry.graph_code = code
