@@ -117,15 +117,17 @@ class VISUAL_OT_label_creation_safe(Operator):
         
         # Set active layer collection to the label collection
         try:
-            # Navigate to the correct layer collection
-            layer_collections = context.view_layer.layer_collection.children
-            
-            # Find CAMS layer collection
+            # Find the layer collection of the camera collection found above
+            # («Layouts», or the legacy «CAMS» of older .blend files),
+            # wherever it sits in the view layer
             cams_layer_collection = None
-            for layer_col in layer_collections:
-                if layer_col.name == "CAMS":
+            stack = list(context.view_layer.layer_collection.children)
+            while stack:
+                layer_col = stack.pop()
+                if layer_col.collection == cams_collection:
                     cams_layer_collection = layer_col
                     break
+                stack.extend(layer_col.children)
             
             if cams_layer_collection:
                 # Find the specific label collection within CAMS
@@ -442,7 +444,7 @@ class VISUAL_OT_move_camera_to_cams_safe(Operator):
         # Ensure CAMS collection exists
         cams_collection = bpy.data.collections.get("Layouts") or bpy.data.collections.get("CAMS")
         if not cams_collection:
-            cams_collection = bpy.data.collections.new("CAMS")
+            cams_collection = bpy.data.collections.new("Layouts")
             context.scene.collection.children.link(cams_collection)
         
         # Remove from other collections
