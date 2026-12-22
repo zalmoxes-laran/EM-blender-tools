@@ -1,4 +1,8 @@
-"""EM Shelf tool UI — its own panel in the EM Scene tab (U6: it was a child of `Resources & Shelf`, now `Files`, in EM Scene since 5 Oct 2026).
+"""MICRO EMT-B (22 Dec 2026) · DISABLED: the panel draws only the box «Now
+in EMStudio» (`retired_tools`), in the workstation Model Workshop; it goes in
+1.7. The UIList below is still registered and drawn by nobody.
+
+EM Shelf tool UI — its own panel in the EM Scene tab (U6: it was a child of `Resources & Shelf`, now `Files`, in EM Scene since 5 Oct 2026).
 
 EM16-UX (11-09-2026): the `EM Shelf` tab is gone and this panel moved under
 `Resources & Shelf`. Absorbed as a CHILD PANEL and not as a section, and the
@@ -24,7 +28,6 @@ from __future__ import annotations
 import bpy
 
 from . import shelf_backend
-from ..ui_helpers import draw_s3dgraphy_too_old
 
 
 class SHELF_UL_resources(bpy.types.UIList):
@@ -88,130 +91,19 @@ class EM_PT_shelf(bpy.types.Panel):
     bl_order = 7
     bl_options = {"DEFAULT_CLOSED"}
 
+    def draw_header(self, context):
+        self.layout.label(text="", icon="INFO")
+
     def draw(self, context):
-        layout = self.layout
-        p = getattr(context.scene, "em_shelf", None)
-        if p is None:
-            return
-
-        layout.label(text="Un-hatted resource library (3D-first search).",
-                     icon='ASSET_MANAGER')
-
-        # Blocker: the bundled s3dgraphy may predate the Shelf / acquisition ops.
-        if not shelf_backend.shelf_supported():
-            # EM16-UX/B7 · una riga, e la frase intera dietro il `?`.
-            draw_s3dgraphy_too_old(layout, "Shelf unavailable", "The Shelf")
-            return
-
-        # ── project folder + 3D-first scan ────────────────────────────────────
-        src = layout.box()
-        src.label(text="Project folder", icon='FILE_FOLDER')
-        row = src.row(align=True)
-        row.prop(p, "folder", text="")
-        row.operator("em.shelf_set_folder", text="", icon='FILEBROWSER')
-        srow = src.row(align=True)
-        srow.prop(p, "recursive")
-        srow.operator("em.shelf_scan", icon='VIEWZOOM')
-
-        # ── the shelf the PROJECT already carries ─────────────────────────────
-        #
-        # Blender does not export the shelf: it is already a member of the
-        # container (a ShelfGraph in the em.json). So the first thing this panel
-        # offers is to LIST that one — no file, no import — and then to bring one
-        # entry at a time into the scene.
-        proj = shelf_backend.project_shelf()
-        pbox = layout.box()
-        if proj is not None:
-            active = shelf_backend.active_shelf()
-            pbox.label(text="This project carries a shelf", icon='ASSET_MANAGER')
-            row = pbox.row(align=True)
-            row.operator("em.shelf_adopt_project",
-                         text="Read the project's shelf", icon='IMPORT')
-            row.enabled = active is not proj
-            if active is proj:
-                pbox.label(text="…and you are looking at it.", icon='CHECKMARK')
-        else:
-            pbox.label(text="This project carries no shelf yet — scan a folder, "
-                            "or open a project that has one.", icon='INFO')
-        if not shelf_backend.table_supported():
-            # the three columns are the library's to answer; saying so beats
-            # showing empty cells that look like "no"
-            w = pbox.row()
-            w.alert = True
-            w.label(text="role/mode/residence need a newer s3dgraphy",
-                    icon='ERROR')
-
-        # ── shelf scope (standalone file vs project multigraph) ───────────────
-        layout.prop(p, "shelf_scope", text="")
-        frow = layout.row(align=True)
-        frow.operator("em.shelf_new", icon='FILE_NEW')
-        frow.operator("em.shelf_save", icon='EXPORT')
-        frow.operator("em.shelf_load", icon='IMPORT')
-        path = shelf_backend.active_path()
-        if path:
-            layout.label(text=f"file: {path}", icon='CHECKMARK')
-        mg = shelf_backend.multigraph_id()
-        if mg:
-            layout.label(text=f"project member: {mg}", icon='OUTLINER')
-        # project-scope persistence: sidecar beside the .blend (not in the Heriverse export)
-        if p.shelf_scope == 'PROJECT':
-            if bpy.data.filepath:
-                layout.label(text="auto-saved beside the .blend on save", icon='INFO')
-            else:
-                w = layout.box()
-                w.alert = True
-                w.label(text="Save the .blend to persist the project shelf",
-                        icon='ERROR')
-                w.label(text="(or use Save Shelf for a standalone file)")
-        if p.status:
-            layout.label(text=p.status, icon='INFO')
-
-        # ── resource list (scalable UIList + name funnel) ─────────────────────
-        layout.label(text=f"Shelf — {len(p.items)} resource(s)")
-        layout.template_list("SHELF_UL_resources", "", p, "items",
-                             p, "active_index", rows=6)
-
-        # ── details for the ACTIVE resource ───────────────────────────────────
-        if 0 <= p.active_index < len(p.items):
-            it = p.items[p.active_index]
-            box = layout.box()
-            box.label(text=it.name or it.resource_id[:8],
-                      icon='MESH_DATA' if it.exists else 'ERROR')
-            box.label(text=f"Type: {it.media_type or it.resource_type or '?'}",
-                      icon='FILE_3D')
-            box.label(text=f"Size: {it.size_text}")
-            box.label(text=it.tier_label or "Tier 0 · import + origin", icon='INFO')
-            # the three the library answers, spelled out where there is room
-            if it.residence or it.role or it.mode:
-                said = box.row(align=True)
-                if it.residence:
-                    said.label(text=it.residence,
-                               icon=SHELF_UL_resources.RESIDENCE_ICONS.get(
-                                   it.residence, 'QUESTION'))
-                said.label(text=it.role or "role: not stated",
-                           icon='PRESET' if it.role else 'DOT')
-                if it.mode:
-                    said.label(text=it.mode.replace("_", " "),
-                               icon=SHELF_UL_resources.MODE_ICONS.get(
-                                   it.mode, 'DOT'))
-            if not it.exists and it.residence != "uri":
-                box.label(text="(file not found on disk)", icon='ERROR')
-            # MATERIALIZE = hat it into the active study graph, which for the
-            # mesh facets also imports the geometry. On demand, one entry at a
-            # time: that is the point of browsing a shelf instead of importing a
-            # whole library. The facet stays a DECISION (the dialog), because
-            # what a resource is in the argument is not something to guess.
-            box.label(text="Materialize under a facet (RM · RMSF · RMDoc · Document)",
-                      icon='PRESET')
-            actions = box.row(align=True)
-            hat = actions.operator("em.shelf_hat", text="Materialize…",
-                                   icon='IMPORT')
-            hat.resource_id = it.resource_id
-            rm = actions.operator("em.shelf_remove", text="", icon='X')
-            rm.resource_id = it.resource_id
-        else:
-            layout.box().label(text="— empty. Set a folder and Scan for 3D.",
-                               icon='INFO')
+        """MICRO EMT-B (E.D. 22 Dec 2026) · the Shelf is DISABLED: «Now in
+        EMStudio» and Open in EMStudio, nothing else (the mechanism of PX4
+        § C.0, ``retired_tools``). The PropertyGroups stay registered and the
+        handlers keep saving and reading the project's shelf beside the .blend,
+        so nothing is lost. The panel and the module go in 1.7. What it drew
+        until then (folder, scan, the project's shelf, the UIList, Materialize…)
+        is in git, at the commit before EMT-B 4."""
+        from ..retired_tools import draw_box, entry
+        draw_box(self.layout, entry("shelf"))
 
 
 classes = (SHELF_UL_resources, EM_PT_shelf)

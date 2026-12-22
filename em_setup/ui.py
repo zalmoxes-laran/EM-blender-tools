@@ -694,6 +694,15 @@ class EM_SetupPanel(bpy.types.Panel):
             print(f"[EM Data Tree] where you work not drawn: {exc}")
             draw_toolbar(layout.row(align=True), context, em_tools, _stato)
 
+        # MICRO EMT-B (E.D. 22 Dec 2026) · Conflict Resolution is no longer a
+        # panel: a warning box here, drawn only while «Re-import a table» has
+        # differences to settle (the same commands as the panel it was)
+        try:
+            from ..operators.merge_conflict_ui import ConflictWarning
+            ConflictWarning.draw_if_any(layout, context)
+        except Exception as exc:  # noqa: BLE001 — the tree draws without it
+            print(f"[EM Data Tree] conflict warning not drawn: {exc}")
+
         _active = (em_tools.graphml_files[em_tools.active_file_index]
                    if 0 <= em_tools.active_file_index < len(em_tools.graphml_files)
                    else None)
@@ -1278,7 +1287,7 @@ def draw_reimport_table(layout, context, em_tools):
                  text=f"Update {row_g.graph_code or 'the graph'} from the table",
                  icon='FILE_REFRESH')
     if em_tools.merge_active:
-        box.label(text="Choices waiting in Conflict Resolution", icon='ERROR')
+        box.label(text="Choices waiting in Conflict Resolution (top of the Data Tree)", icon='ERROR')
 
 
 def draw_table_source(box, context, em_tools, geometries=True):

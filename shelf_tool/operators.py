@@ -592,7 +592,14 @@ classes = (
 
 
 def register():
+    # MICRO EMT-B (E.D. 22 Dec 2026) · the Shelf is DISABLED: every operator
+    # keeps its idname and properties, and its poll says no with the sentence
+    # of the registry (F3 and scripts read where to go: EMStudio, Contents ▸
+    # Shelf). It goes in 1.7. `_import_mesh`, which sync_manager uses, is a
+    # function and stays as it is.
+    from ..retired_tools import retire_operator
     for cls in classes:
+        retire_operator(cls, "shelf")
         bpy.utils.register_class(cls)
 
 

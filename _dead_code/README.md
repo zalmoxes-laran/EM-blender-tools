@@ -149,3 +149,10 @@ From MICRO EMT-B (22 December 2026, decisions of E.D. on the sketch «EM Tools
   two tools gone it held only Offset proxy, now a child of Refinement.
 - For one release the workstation Refinement shows the box «Now in EMStudio»
   (`workstations.EM_PT_retired_in_refinement`, the texts in `retired_tools`).
+- (not moved here, changed in place) the panel `EMTOOLS_PT_conflict_resolution`
+  is now `ConflictWarning` in `operators/merge_conflict_ui.py`: a warning box
+  the EM Data Tree draws only while there is a conflict, with the same
+  commands. The **Shelf** is DISABLED, not removed: `EM_PT_shelf` draws only
+  the box «Now in EMStudio» and its eight `em.shelf_*` operators say no in
+  their `poll` (`retired_tools.retire_operator`); its PropertyGroups and its
+  save/load handlers stay. It goes in 1.7.

@@ -1,7 +1,8 @@
 """
 Merge conflict resolution UI for EM-blender-tools.
 
-Provides operators and panel for comparing an existing graph with
+Provides operators and the warning box (drawn by the EM Data Tree, EMT-B)
+for comparing an existing graph with
 incoming XLSX stratigraphy data, showing conflicts, and letting the
 user accept or reject each change.
 
@@ -357,7 +358,7 @@ class EM_OT_merge_xlsx_start(bpy.types.Operator):
     bl_description = (
         "Import an em_data.xlsx (5-sheet unified schema) and compare it "
         "with the active graph. Per-claim differences are surfaced in the "
-        "Conflict Resolution panel for accept/reject. Falls back to the "
+        "Conflict Resolution box of the EM Data Tree for accept/reject. Falls back to the "
         "legacy stratigraphy.xlsx format for backward compatibility"
     )
     bl_options = {'REGISTER', 'UNDO'}
@@ -500,7 +501,7 @@ def begin_merge(op, context, temp_graph, source_path):
         self.report({'ERROR'},
                     f"Merge blocked: {len(errors)} epoch issues. "
                     f"Report saved to {os.path.basename(report_path)}. "
-                    f"See the Conflict Resolution panel (EM tab).")
+                    f"See Conflict Resolution in the EM Data Tree.")
         return {'CANCELLED'}
 
     # Build epoch remap plan for non-blocking results
@@ -814,34 +815,41 @@ class EM_OT_open_epoch_report(bpy.types.Operator):
 # Panel
 # ---------------------------------------------------------------------------
 
-class EMTOOLS_PT_conflict_resolution(bpy.types.Panel):
-    """The differences of «Re-import a table», field by field"""
-    bl_label = "Conflict Resolution"
-    bl_idname = "EMTOOLS_PT_conflict_resolution"
-    bl_space_type = 'VIEW_3D'
-    bl_region_type = 'UI'
-    bl_category = "EM"
-    bl_order = 12
-    bl_options = {'DEFAULT_CLOSED'}
+class ConflictWarning:
+    """The differences of «Re-import a table», field by field — as a WARNING
+    BOX inside the EM Data Tree, drawn only while there is a conflict (MICRO
+    EMT-B, E.D. 22 Dec 2026). Until then it was the panel
+    ``EMTOOLS_PT_conflict_resolution``, fixed in the tab; the commands are the
+    same (``em.resolve_conflict``, ``em.resolve_all_conflicts``,
+    ``em.navigate_conflict``, ``em.apply_merge``, ``em.cancel_merge``,
+    ``em.open_epoch_report``). Not a Panel: ``EM_SetupPanel.draw`` calls
+    :meth:`draw_if_any`."""
+
+    @staticmethod
+    def active(context):
+        em_tools = context.scene.em_tools
+        return bool(em_tools.merge_active or em_tools.epoch_report_active)
 
     @classmethod
-    def poll(cls, context):
-        em_tools = context.scene.em_tools
-        return em_tools.merge_active or em_tools.epoch_report_active
+    def draw_if_any(cls, layout, context):
+        """Nothing when there is no conflict; the warning box when there is."""
+        if not cls.active(context):
+            return
+        cls().draw(layout.box(), context)
 
-    def draw(self, context):
-        layout = self.layout
+    def draw(self, layout, context):
         em_tools = context.scene.em_tools
 
         # Header help button
         header_row = layout.row(align=True)
+        header_row.alert = True
         header_row.label(text="Conflict Resolution", icon='ERROR')
         help_op = header_row.operator("em.help_popup", text="", icon='QUESTION')
         help_op.title = "Re-import a table: conflicts"
         help_op.text = (
             "The differences between the active graph and\n"
             "the newer table re-imported into it (EM Data\n"
-            "Tree ▸ Re-import a table): keep what the graph\n"
+            "Tree ▸ Import ▸ Re-import): keep what the graph\n"
             "has, or take the table's, field by field. Also\n"
             "the epoch check of the new units."
         )
@@ -1067,7 +1075,8 @@ _classes = [
     EM_OT_apply_merge,
     EM_OT_cancel_merge,
     EM_OT_open_epoch_report,
-    EMTOOLS_PT_conflict_resolution,
+    # EMT-B · the panel EMTOOLS_PT_conflict_resolution is now ConflictWarning,
+    # a box the EM Data Tree draws only while there is a conflict
 ]
 
 
