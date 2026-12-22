@@ -129,9 +129,9 @@ class VIEW3D_PT_Anastylosis_Manager(Panel):
     bl_idname = "VIEW3D_PT_Anastylosis_Manager"
     bl_space_type = 'VIEW_3D'
     bl_region_type = 'UI'
-    bl_category = "EM Scene"
-    bl_parent_id = "EM_PT_scene_space"  # P3: EMStudio's Space
-    bl_order = 4
+    bl_category = "EM"
+    bl_parent_id = "EM_PT_ws_refinement"  # EMT-B: the workstation
+    bl_order = 3
     bl_options = {'DEFAULT_CLOSED'}
 
     def draw_header(self, context):

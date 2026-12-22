@@ -121,3 +121,11 @@ correction E.D. gave the same evening (versions on disk too):
 - `publication_deck_ui/heriverse_package.py` — the Deck's «Package for
   Heriverse», which showed the web versions and then ran `export.heriverse`;
   replaced by `em.deck_heriverse` (two roads) in `publication_deck_ui/heriverse.py`.
+
+From MICRO EMT-B (22 December 2026, decisions of E.D. on the sketch «EM Tools
+1.6 per compiti»: one tab, four workstations):
+
+- `scene_spaces.py` — the two heads of the tab «EM Scene», Contents and Space
+  (P3, 6 Oct 2026). The tab is gone: everything it held is a child of one of
+  the four workstations of the tab «EM» (`workstations.py`: Graph & Time,
+  Model Workshop, Refinement, Delivery).

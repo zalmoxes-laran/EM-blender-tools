@@ -118,6 +118,15 @@ def register():
         register_data()
         register_material_override()
         register_operators()
+        # EMT-B (E.D. 22 Dec 2026) · the panel stays, in the Model Workshop,
+        # marked experimental. Measured on 22 Dec: `ui.register_ui` was called
+        # by nobody, so the panel was never in the sidebar; its poll still
+        # shows it only with the experimental features on.
+        from .ui import VIEW3D_PT_proxy_projection_panel
+        try:
+            bpy.utils.register_class(VIEW3D_PT_proxy_projection_panel)
+        except ValueError:
+            pass
         setup_scene_properties()
         integrate_with_existing_callbacks()
 
@@ -145,6 +154,11 @@ def unregister():
             print(f"[ProxyProjection] Error: clearing projections: {e}")
 
         cleanup_scene_properties()
+        from .ui import VIEW3D_PT_proxy_projection_panel
+        try:
+            bpy.utils.unregister_class(VIEW3D_PT_proxy_projection_panel)
+        except (RuntimeError, ValueError):
+            pass
         unregister_operators()
         unregister_material_override()
         unregister_data()

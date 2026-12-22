@@ -371,8 +371,8 @@ class VIEW3D_PT_RM_Manager(Panel):
     bl_idname = "VIEW3D_PT_RM_Manager"
     bl_space_type = 'VIEW_3D'
     bl_region_type = 'UI'
-    bl_category = "EM Scene"
-    bl_parent_id = "EM_PT_scene_space"  # P3: EMStudio's Space
+    bl_category = "EM"
+    bl_parent_id = "EM_PT_ws_model_workshop"  # EMT-B: the workstation
     bl_order = 1
     bl_options = {'DEFAULT_CLOSED'}
         
@@ -763,7 +763,7 @@ class VIEW3D_PT_RM_Manager(Panel):
             from ..sync_manager.file_states import ULTIMI as _files
             if len(scene.rm_list) and not _files.get("results"):
                 layout.label(text="Where each model's file is: «Check files» "
-                                  "in EM Scene ▸ Contents ▸ Storage", icon='INFO')
+                                  "in EM ▸ Model Workshop ▸ Files", icon='INFO')
         except Exception:  # noqa: BLE001
             pass
 

@@ -270,8 +270,9 @@ class VIEW3D_PT_em_publication_deck(bpy.types.Panel):
     bl_idname = "VIEW3D_PT_em_publication_deck"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
-    bl_category = "EM Scene"
-    bl_order = 3  # P3: after Contents and Space, the last step
+    bl_category = "EM"
+    bl_parent_id = "EM_PT_ws_delivery"  # EMT-B: the workstation
+    bl_order = 1
     #: APERTO di default, al contrario degli altri pannelli di questo tab.
     #: La riga di sintesi deve essere **sempre visibile**, e un pannello
     #: chiuso la nasconde.

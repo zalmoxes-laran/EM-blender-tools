@@ -11,13 +11,14 @@ from . import is_system_available, get_system_status, check_prerequisites
 
 
 class VIEW3D_PT_proxy_projection_panel(Panel):
-    """Panel for Proxy to RM Projection in Visual Manager"""
+    """Proxy to RM Projection: in the Model Workshop (EMT-B; it was a child of
+    the Visual Manager), experimental"""
     bl_label = "Proxy to RM Projection"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
     bl_category = "EM"
-    bl_order = 9
-    bl_parent_id = "VIEW3D_PT_visual_panel"  # Child of Visual Manager panel
+    bl_order = 3
+    bl_parent_id = "EM_PT_ws_model_workshop"  # EMT-B: the workstation
     bl_options = {'DEFAULT_CLOSED'}
 
     @classmethod
@@ -32,6 +33,11 @@ class VIEW3D_PT_proxy_projection_panel(Panel):
         available, _ = is_system_available()
 
         return available
+
+    def draw_header_preset(self, context):
+        """EMT-B (E.D. 22 Dec 2026) · in the Model Workshop, marked
+        «experimental» in words on the right (the icon stays on the left)."""
+        self.layout.label(text="experimental")
 
     def draw_header(self, context):
         """Draw panel header with status indicator"""

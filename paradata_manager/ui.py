@@ -411,7 +411,7 @@ class EM_ParadataPanel:
                     op.target_list = "doc_list"
                     op.target_index = "doc_list_index"
                     op.target_label = "Document Manager"
-                    op.target_tab = "EM Scene"
+                    op.target_tab = "EM ▸ Refinement"
 
                 row = box.row()
                 row.label(text="Description:", icon="TEXT")
@@ -451,7 +451,8 @@ class EM_ParadataPanel:
 
 class VIEW3D_PT_ParadataPanel(Panel, EM_ParadataPanel):
     bl_category = "EM"
-    bl_order = 7
+    bl_parent_id = "EM_PT_ws_graph_time"  # EMT-B: the workstation
+    bl_order = 6
     bl_idname = "VIEW3D_PT_ParadataPanel"
 
 

@@ -94,8 +94,8 @@ class EM_PT_georef(Panel):
     bl_idname = "EM_PT_georef"
     bl_space_type = 'VIEW_3D'
     bl_region_type = 'UI'
-    bl_category = "EM Scene"
-    bl_parent_id = "EM_PT_scene_space"  # P3: EMStudio's Space
+    bl_category = "EM"
+    bl_parent_id = "EM_PT_ws_model_workshop"  # EMT-B: the workstation
     bl_order = 6
     bl_options = {'DEFAULT_CLOSED'}
 

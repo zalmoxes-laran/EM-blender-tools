@@ -446,18 +446,9 @@ class EM_ToolsPanel:
         toolbar = layout.row(align=True)
         toolbar.enabled = context.scene.em_tools.active_file_index >= 0
         draw_add_us_button(toolbar, text="Add US")
-        # E.D. 23 Oct 2026 · the proxies as files of the EM project
-        # (EM/proxies/<unit>.glb), so the graph names them outside Blender
-        toolbar.operator("em.proxies_write_files", text="Write proxy files…",
-                         icon='EXPORT')
-        # MICRO-PX8 · …and, with EMStudio connected as a sidecar, sent to it
-        try:
-            from ..sync_manager.operators import is_running
-            if is_running():
-                toolbar.operator("em.proxies_send_to_emstudio", text="Send to EMStudio",
-                                 icon='LINKED')
-        except Exception:  # noqa: BLE001
-            pass
+        # EMT-B (E.D. 22 Dec 2026) · «Write proxy files…» and «Send to
+        # EMStudio» (E.D. 23 Oct 2026, MICRO-PX8) moved to the workstation
+        # Delivery (`workstations._draw_proxies`): the same two operators.
         
         # ==================
         # SELECTED ITEM DETAILS
@@ -622,7 +613,8 @@ class EM_ToolsPanel:
 class VIEW3D_PT_ToolsPanel(Panel, EM_ToolsPanel):
     """Panel in the 3D View for the Stratigraphy Manager"""
     bl_category = "EM"
-    bl_order = 3
+    bl_parent_id = "EM_PT_ws_graph_time"  # EMT-B: the workstation
+    bl_order = 2
     bl_idname = "VIEW3D_PT_ToolsPanel"
 
 def register_ui():

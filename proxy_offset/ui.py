@@ -10,9 +10,9 @@ class VIEW3D_PT_proxy_offset(Panel):
     bl_label = "Offset proxy"
     bl_space_type = 'VIEW_3D'
     bl_region_type = 'UI'
-    bl_category = "EM Scene"
-    bl_parent_id = "EM_PT_proxy_surface_tools"
-    bl_order = 3
+    bl_category = "EM"
+    bl_parent_id = "EM_PT_ws_refinement"  # EMT-B: the workstation
+    bl_order = 1
     bl_options = {'DEFAULT_CLOSED'}
 
     def draw_header(self, context):

@@ -410,7 +410,7 @@ if DEPENDENCIES_LOADED:
             graph_info,  # fetta 3: graph-level HDT-O dataset info panel
             dtc_authoring,  # DTC (Digital Twin Chain) authoring panel (ECHOES)
             resources_tab,  # R4: EM Scene tab over the FS-index resource backend
-            scene_spaces,  # P3: Contents and Space, the heads of the tab EM Scene
+            workstations,  # EMT-B: the four workstations of the tab EM
             provenance_card,  # D1: «Where it comes from», the DTC of one asset as a card
             publication_deck_ui,  # NIGHT-DECK: the Publication Deck (EM Bridge)
             shelf_tool,  # Shelf v2 C1: absorbed into Resources & Shelf (EM16-UX)
@@ -696,9 +696,6 @@ def _core_independent_modules():
         # EMT-B · the registry of the retired tools: its Italian sentences
         # (bpy.app.translations) before any panel draws a box
         retired_tools,
-        # P3 · the two heads of EM Scene (Contents, Space): before every panel
-        # that names them as its parent
-        scene_spaces,
         graph_info,  # fetta 3: HDT-O props/operators (drawn inline by EM Data Tree)
         dtc_authoring,  # DTC authoring props/operators (drawn inline by EM Data Tree)
         resources_tab,  # EM Scene tab (Shelf/RM/DTC/object store over FS backend; Documents → Document Manager)
@@ -1023,6 +1020,16 @@ def register():
     # 3. Set graph reference
     bpy.types.Scene.em_graph = None
 
+    # 3b. EMT-B · the four workstations of the tab EM, before every panel:
+    #     the Data Tree (em_setup, next) is a child of Graph & Time, and a
+    #     parent must exist first
+    if MODULE_IMPORT_SUCCESS:
+        try:
+            workstations.register()
+            logger.info("Registered the four workstations")
+        except Exception as e:
+            logger.error(f"Error registering the workstations: {e}")
+
     # 4. Register em_setup FIRST (contains GraphMLFileItem needed by EM_Tools)
     if MODULE_IMPORT_SUCCESS:
         try:
@@ -1130,6 +1137,11 @@ def unregister():
             logger.info("Unregistered em_setup")
         except Exception as e:
             logger.warning(f"Error unregistering em_setup: {e}")
+        # EMT-B · the workstations after every child panel
+        try:
+            workstations.unregister()
+        except Exception as e:
+            logger.warning(f"Error unregistering the workstations: {e}")
     
     # 5. Remove properties (utilizza il codice che hai già implementato)
     # Remove graph reference

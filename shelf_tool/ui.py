@@ -83,9 +83,9 @@ class EM_PT_shelf(bpy.types.Panel):
     bl_idname = "EM_PT_shelf"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
-    bl_category = "EM Scene"
-    bl_parent_id = "EM_PT_scene_contents"  # P3: EMStudio's Contents
-    bl_order = 2
+    bl_category = "EM"
+    bl_parent_id = "EM_PT_ws_model_workshop"  # EMT-B: the workstation
+    bl_order = 7
     bl_options = {"DEFAULT_CLOSED"}
 
     def draw(self, context):

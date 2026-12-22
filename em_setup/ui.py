@@ -523,6 +523,7 @@ class EM_SetupPanel(bpy.types.Panel):
     bl_space_type = 'VIEW_3D'
     bl_region_type = 'UI'
     bl_category = "EM"
+    bl_parent_id = "EM_PT_ws_graph_time"  # EMT-B: the workstation
     bl_order = 1
 
 
@@ -1529,6 +1530,23 @@ class VIEW3D_PT_em_import(bpy.types.Panel):
             _draw_auxiliary_section(layout, context)
         else:
             draw_import_from_tables(layout, context, context.scene.em_tools)
+        _draw_graphml_deprecated(layout)
+
+
+def _draw_graphml_deprecated(layout):
+    """EMT-B (E.D. 22 Dec 2026) · GraphML stays in Import, at the bottom,
+    marked deprecated: the rational way is EMStudio, and the work is in
+    em.json. Nothing new: a GraphML is still loaded as the Path of a graph
+    (+ Add graph, then Load), and turned into an em.json at load."""
+    box = layout.box()
+    col = box.column(align=True)
+    col.label(text="GraphML: deprecated — better imported from EMStudio",
+              icon='FILE_CACHE')
+    sub = col.column(align=True)
+    sub.scale_y = 0.8
+    sub.label(text="A .graphml as a graph's Path still loads (+ Add graph, Load)")
+    sub.label(text="and becomes an em.json")
+    box.operator("em.open_in_emstudio", text="Open in EMStudio", icon='WINDOW')
 
 
 class AUXILIARY_MT_context_menu(bpy.types.Menu):
