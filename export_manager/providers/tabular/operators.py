@@ -1,12 +1,12 @@
 # export_manager/providers/tabular/operators.py
 """Tabular (CSV) export operators: UUSS data dump driven by the UI toggles."""
 
+import csv
+
 import bpy
 from bpy.props import BoolProperty, StringProperty
 from bpy.types import Operator
 from bpy_extras.io_utils import ExportHelper
-
-from s3dgraphy.utils.utils import convert_shape2type
 
 
 class OBJECT_OT_ExportUUSS(Operator):
@@ -47,44 +47,37 @@ class ExportuussData(Operator, ExportHelper):
         return self._write(context, self.filepath, self.only_UUSS_with_proxies, self.header_line)
 
     def _write(self, context, filepath, only_UUSS, header):
-        with open(filepath, 'w', encoding='utf-8') as f:
+        # Tab-separated throughout (header and rows), no leading blanks.
+        # "In scene" is the LINKED icon set by
+        # check_objs_in_scene_and_provide_icon_for_list_element.
+        with open(filepath, 'w', encoding='utf-8', newline='') as f:
+            writer = csv.writer(f, delimiter="\t")
             table_type = context.window_manager.export_tables_vars.table_type
 
             if table_type == 'US/USV':
                 if header:
-                    f.write("Name; Description; Epoch; Type \n")
+                    writer.writerow(["Name", "Description", "Epoch", "Type"])
                 strat = context.scene.em_tools.stratigraphy
                 for US in strat.units:
-                    if only_UUSS:
-                        if US.icon == "RESTRICT_INSTANCED_ON":
-                            f.write("%s\t %s\t %s\t %s\n" % (
-                                US.name, US.description, US.epoch,
-                                convert_shape2type(US.shape, US.border_style)[1]
-                            ))
-                    else:
-                        f.write("%s\t %s\t %s\t %s\n" % (
-                            US.name, US.description, US.epoch, US.shape
-                        ))
+                    if only_UUSS and US.icon != "LINKED":
+                        continue
+                    writer.writerow([US.name, US.description, US.epoch, US.node_type])
 
             elif table_type == 'Sources':
                 if header:
-                    f.write("Name; Description \n")
+                    writer.writerow(["Name", "Description"])
                 for source in context.scene.em_tools.em_sources_list:
-                    if only_UUSS:
-                        if source.icon == "RESTRICT_INSTANCED_ON":
-                            f.write("%s\t %s\n" % (source.name, source.description))
-                    else:
-                        f.write("%s\t %s\n" % (source.name, source.description))
+                    if only_UUSS and source.icon != "LINKED":
+                        continue
+                    writer.writerow([source.name, source.description])
 
             elif table_type == 'Extractors':
                 if header:
-                    f.write("Name\t Description \n")
+                    writer.writerow(["Name", "Description"])
                 for extractor in context.scene.em_tools.em_extractors_list:
-                    if only_UUSS:
-                        if extractor.icon == "RESTRICT_INSTANCED_ON":
-                            f.write("%s\t %s\n" % (extractor.name, extractor.description))
-                    else:
-                        f.write("%s\t %s\n" % (extractor.name, extractor.description))
+                    if only_UUSS and extractor.icon != "LINKED":
+                        continue
+                    writer.writerow([extractor.name, extractor.description])
 
         return {'FINISHED'}
 
