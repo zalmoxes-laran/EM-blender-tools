@@ -48,8 +48,14 @@ class EMExportCSV(Operator, ExportHelper):
 
             epoca = description = emnode = "none"
             strat = bpy.context.scene.em_tools.stratigraphy
+            # MICRO EMT-D · D7: the proxies are named by the graph code
+            # (AAA.US1). The unit's proxy name is asked of the same helper the
+            # lists use — so BBB.US1 is not taken for US1 of graph A — and a
+            # bare name (a graph without a code) still matches.
+            from ..operators.addon_prefix_helpers import node_name_to_proxy_name
             for i in strat.units:
-                if obj.name == i.name:
+                if obj.name in (node_name_to_proxy_name(i.name, context=context),
+                                i.name):
                     epoca = i.epoch
                     description = i.description
                     emnode = convert_shape2type(i.shape, i.border_style)[0]
