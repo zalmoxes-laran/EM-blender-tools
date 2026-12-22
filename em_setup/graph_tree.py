@@ -270,7 +270,35 @@ class EM_OT_graph_activate(bpy.types.Operator):
             print(f"[graph tree] room activation skipped: {exc}")
         if _loaded(row):
             bpy.ops.em_tools.populate_lists(graphml_index=self.index)
+            _follow_active_graph(context, self.index, row)
         return {"FINISHED"}
+
+
+def _follow_active_graph(context, index, row):
+    """MICRO EMT-D · D5. What `populate_lists` does not refresh follows the
+    active graph too: the activities, the Document Manager (`scene.doc_list`)
+    and «The graph» (Graph info). Before, they stayed on the previous graph
+    until their own button was pressed — «Cantiere A» with B active, D.01 of
+    A in the Document Manager."""
+    try:
+        bpy.ops.activity.refresh_list(graphml_index=index)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[graph tree] activities not refreshed: {exc}")
+    try:
+        from ..document_manager.data import sync_doc_list
+        sync_doc_list(context.scene)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[graph tree] Document Manager not refreshed: {exc}")
+    try:
+        from s3dgraphy import get_graph
+        from ..graph_info.operators import _load_props_from_graph
+        graph = get_graph(row.name)
+        info = getattr(context.scene, "em_graph_info", None)
+        if graph is not None and info is not None:
+            _load_props_from_graph(info, graph)
+            info.status = "Loaded from graph"
+    except Exception as exc:  # noqa: BLE001
+        print(f"[graph tree] The graph not refreshed: {exc}")
 
 
 def origin_tooltip(context, index: int) -> str:
