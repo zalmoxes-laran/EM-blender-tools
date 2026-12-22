@@ -87,8 +87,8 @@ class EM_PT_shelf(bpy.types.Panel):
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
     bl_category = "EM"
-    bl_parent_id = "EM_PT_ws_model_workshop"  # EMT-B: the workstation
-    bl_order = 7
+    bl_parent_id = "EM_PT_ws_exchange"  # EMT-E: beside Files, it was theirs
+    bl_order = 2
     bl_options = {"DEFAULT_CLOSED"}
 
     def draw_header(self, context):

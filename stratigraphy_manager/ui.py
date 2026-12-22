@@ -448,7 +448,8 @@ class EM_ToolsPanel:
         draw_add_us_button(toolbar, text="Add US")
         # EMT-B (E.D. 22 Dec 2026) · «Write proxy files…» and «Send to
         # EMStudio» (E.D. 23 Oct 2026, MICRO-PX8) moved to the workstation
-        # Delivery (`workstations._draw_proxies`): the same two operators.
+        # Delivery, now Exchange (EMT-E; `workstations._draw_proxies`): the
+        # same two operators.
         
         # ==================
         # SELECTED ITEM DETAILS

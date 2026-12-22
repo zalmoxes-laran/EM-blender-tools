@@ -49,7 +49,7 @@ class RetiredTool:
     panels: Tuple[str, ...]
     operators: Tuple[str, ...]
     #: the workstation whose box says it (MICRO EMT-B: Graph & Time, Model
-    #: Workshop, Refinement, Delivery)
+    #: Workshop, Refinement; EMT-E: Exchange, which was Delivery)
     box_in: str
 
 
@@ -132,7 +132,7 @@ REGISTRY: Tuple[RetiredTool, ...] = (
             "em.shelf_save", "em.shelf_load", "em.shelf_remove",
             "em.shelf_adopt_project", "em.shelf_hat",
         ),
-        box_in="EM_PT_ws_model_workshop",
+        box_in="EM_PT_ws_exchange",
     ),
 )
 

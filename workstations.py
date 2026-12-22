@@ -6,13 +6,18 @@ One tab, «EM», four panels of the first level, in the order of the work:
    Tree (with where you work, Import and the conflict warning), Stratigraphy,
    Epochs, CronoFilter, Activities, Paradata, the Visual Manager (with the 3D
    readings), The graph. Open when Blender starts.
-2. **Model Workshop** — the source-based representation model: RM, Asset
-   versions (LOD, tileset), Proxy to RM Projection (experimental), Files,
-   Project storage, Georeferencing.
+2. **Model Workshop** — the source-based representation model, to produce:
+   RM, Asset versions (LOD, tileset), Proxy to RM Projection (experimental),
+   Georeferencing.
 3. **Refinement** — what only Blender does well: Offset proxy, RMDoc,
    Anastylosis, Document Manager (as it is: simplified in a second round).
-4. **Delivery** — out of Blender: the proxies to EMStudio, the room, the
-   Publication Deck, the exports (also in EM ▸ Export).
+4. **Exchange** («Lo scambio», MICRO EMT-E, E.D. 22 Dec 2026; was Delivery) —
+   the boundary of Blender, in and out: the link with EMStudio (Write proxy
+   files…, Send to EMStudio), the room (enter, leave, Bring into the room),
+   Files (with the cache on disk), the Shelf beside them, Project storage, the
+   Publication Deck, the exports (also in EM ▸ Export). «Delivery» said one
+   direction only; Files and Project storage are input/output and left the
+   workshop for here.
 
 Today's panels are their children (``bl_parent_id``): no operator changed name
 or behaviour. The tab «EM Scene» (its heads Contents and Space,
@@ -30,7 +35,8 @@ import bpy  # type: ignore
 GRAPH_TIME = "EM_PT_ws_graph_time"
 MODEL_WORKSHOP = "EM_PT_ws_model_workshop"
 REFINEMENT = "EM_PT_ws_refinement"
-DELIVERY = "EM_PT_ws_delivery"
+#: EMT-E (E.D. 22 Dec 2026): the fourth workstation was «Delivery»
+EXCHANGE = "EM_PT_ws_exchange"
 
 #: the four, in order: (idname, label, Italian, icon, subtitle)
 WORKSTATIONS = (
@@ -40,8 +46,8 @@ WORKSTATIONS = (
      "The source-based representation model"),
     (REFINEMENT, "Refinement", "La rifinitura", "MODIFIER",
      "What only Blender does well"),
-    (DELIVERY, "Delivery", "L'uscita", "EXPORT",
-     "To EMStudio, the room, Heriverse"),
+    (EXCHANGE, "Exchange", "Lo scambio", "ARROW_LEFTRIGHT",
+     "In and out: EMStudio, the room, the files"),
 )
 
 #: the sentences of the panels (labels translate in context «*»)
@@ -50,8 +56,9 @@ MESSAGES.update({
     "Look at the graph while you model": {"it_IT": "Guardare il grafo mentre si modella"},
     "The source-based representation model": {"it_IT": "Il modello di rappresentazione fondato sulle fonti"},
     "What only Blender does well": {"it_IT": "Ciò che solo Blender fa bene"},
-    "To EMStudio, the room, Heriverse": {"it_IT": "Verso EMStudio, la stanza, Heriverse"},
+    "In and out: EMStudio, the room, the files": {"it_IT": "Dentro e fuori: EMStudio, la stanza, i file"},
     "Proxies to EMStudio": {"it_IT": "I proxy a EMStudio"},
+    "EMStudio (sidecar)": {"it_IT": "EMStudio (sidecar)"},
     "Room": {"it_IT": "La stanza"},
     "Exports": {"it_IT": "Gli export"},
     "Also in EM ▸ Export (the header menu)": {"it_IT": "Anche in EM ▸ Export (il menu di testata)"},
@@ -173,7 +180,7 @@ def _draw_proxies(layout, context):
     """The proxies Blender holds, to EMStudio: the two commands that were on
     the Stratigraphy toolbar (E.D. 23 Oct 2026, MICRO-PX8), same operators."""
     box = layout.box()
-    box.label(text="Proxies to EMStudio", icon="LINKED")
+    box.label(text="EMStudio (sidecar)", icon="LINKED")
     row = box.row(align=True)
     row.enabled = context.scene.em_tools.active_file_index >= 0
     row.operator("em.proxies_write_files", text="Write proxy files…", icon="EXPORT")
@@ -205,20 +212,14 @@ def _draw_room(layout, context):
         box.label(text=f"Room unavailable: {exc}"[:80], icon="ERROR")
 
 
-def _draw_exports(layout, context):
-    """The exports: the dialogs of EM ▸ Export (CSV, RDF, PyArchInit,
-    statistics), the same menu, reachable here too."""
-    box = layout.box()
-    box.label(text="Exports", icon="EXPORT")
-    if hasattr(bpy.types, "EM_MT_export"):
-        box.menu_contents("EM_MT_export")
-    _subtitle(box, "Also in EM ▸ Export (the header menu)")
+class EM_PT_ws_exchange(bpy.types.Panel):
+    """In and out: EMStudio, the room, the files (MICRO EMT-E: was Delivery).
 
-
-class EM_PT_ws_delivery(bpy.types.Panel):
-    """To EMStudio, the room, Heriverse"""
-    bl_idname = "EM_PT_ws_delivery"
-    bl_label = "Delivery"
+    Its own body draws the link with EMStudio and the room; its children
+    follow, in order: Files (1), Shelf (2), Project storage (3), Publication
+    Deck (4), Exports (9, the last)."""
+    bl_idname = "EM_PT_ws_exchange"
+    bl_label = "Exchange"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
     bl_category = "EM"
@@ -226,19 +227,46 @@ class EM_PT_ws_delivery(bpy.types.Panel):
     bl_options = {"DEFAULT_CLOSED"}
 
     def draw_header(self, context):
-        self.layout.label(text="", icon="EXPORT")
+        self.layout.label(text="", icon="ARROW_LEFTRIGHT")
 
     def draw(self, context):
         layout = self.layout
-        _subtitle(layout, "To EMStudio, the room, Heriverse")
+        _subtitle(layout, "In and out: EMStudio, the room, the files")
         _draw_proxies(layout, context)
         _draw_room(layout, context)
-        _draw_exports(layout, context)
+
+
+def _draw_exports(layout, context):
+    """The exports: the dialogs of EM ▸ Export (CSV, RDF, PyArchInit,
+    statistics), the same menu, reachable here too."""
+    if hasattr(bpy.types, "EM_MT_export"):
+        layout.menu_contents("EM_MT_export")
+    _subtitle(layout, "Also in EM ▸ Export (the header menu)")
+
+
+class EM_PT_exchange_exports(bpy.types.Panel):
+    """The exports, the last of Exchange (after the Publication Deck): a
+    child panel, so that they come after Files, Project storage and the deck
+    (a workstation's own body is drawn before its children)."""
+    bl_idname = "EM_PT_exchange_exports"
+    bl_label = "Exports"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = "EM"
+    bl_parent_id = "EM_PT_ws_exchange"
+    bl_order = 9
+    bl_options = {"DEFAULT_CLOSED"}
+
+    def draw_header(self, context):
+        self.layout.label(text="", icon="EXPORT")
+
+    def draw(self, context):
+        _draw_exports(self.layout, context)
 
 
 CLASSES = (EM_PT_ws_graph_time, EM_PT_ws_model_workshop,
-           EM_PT_ws_refinement, EM_PT_ws_delivery,
-           EM_PT_retired_in_refinement)
+           EM_PT_ws_refinement, EM_PT_ws_exchange,
+           EM_PT_retired_in_refinement, EM_PT_exchange_exports)
 
 
 def register():

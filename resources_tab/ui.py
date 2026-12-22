@@ -51,8 +51,8 @@ class EM_PT_resources(bpy.types.Panel):
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
     bl_category = "EM"
-    bl_parent_id = "EM_PT_ws_model_workshop"  # EMT-B: the workstation
-    bl_order = 4
+    bl_parent_id = "EM_PT_ws_exchange"  # EMT-E: the files are the boundary
+    bl_order = 1
     bl_options = {"DEFAULT_CLOSED"}
     bl_description = "The files of this study: where each one is, its versions, its gestures"
 
@@ -247,8 +247,8 @@ class EM_PT_project_storage(bpy.types.Panel):
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
     bl_category = "EM"
-    bl_parent_id = "EM_PT_ws_model_workshop"  # EMT-B: the workstation
-    bl_order = 5
+    bl_parent_id = "EM_PT_ws_exchange"  # EMT-E: the files are the boundary
+    bl_order = 3
     bl_options = {"DEFAULT_CLOSED"}
     bl_description = "The project folder, the bucket and the archives of this .blend"
 
