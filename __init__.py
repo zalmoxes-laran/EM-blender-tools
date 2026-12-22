@@ -416,6 +416,7 @@ if DEPENDENCIES_LOADED:
             shelf_tool,  # Shelf v2 C1: absorbed into Resources & Shelf (EM16-UX)
             proxy_surface_tools,  # EM16-UX: container for the drawing tools
             em_header_menu,  # EM16-UX/C: the EM menu in the 3D View header
+            retired_tools,  # EMT-B: the registry of the retired tools (PX4 § C.0)
         )
 
         # Import base PropertyGroup classes into this namespace
@@ -692,6 +693,9 @@ def _core_independent_modules():
     from . import unit_images
     return [
         icons_manager,
+        # EMT-B · the registry of the retired tools: its Italian sentences
+        # (bpy.app.translations) before any panel draws a box
+        retired_tools,
         # P3 · the two heads of EM Scene (Contents, Space): before every panel
         # that names them as its parent
         scene_spaces,
