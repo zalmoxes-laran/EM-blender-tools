@@ -2,7 +2,9 @@
 
 MICRO EMT-A (18 Dec 2026). One case per requirement of the SRS (v4.10) that the
 traceability table marks **Met** or **Extended**, plus FR-STA-001…003: 80
-cases, named after the requirement id (``FR_SET_003`` …). Each case returns an
+cases, named after the requirement id (``FR_SET_003`` …), plus two cases for
+defects found outside the requirements (MICRO EMT-A2, 22 Dec 2026: ``DIF_D8``
+the em.json importer in -b, ``DIF_D9`` the label collection). Each case returns an
 outcome — PASSA / NON PASSA / PARZIALE / NP — the kind of proof (H headless,
 L recorded layout, T existing test, C code reading) and what it saw.
 
@@ -106,17 +108,36 @@ def _record_popup(context, title, message, icon="INFO", *a, **k):
     POPUPS.append((title, str(message)[:200], icon))
 
 
-#: a popup has no window in -b, and Blender 5.2 crashes opening one
-#: (importer_emjson.py calls it unguarded when the file cannot be read): the
-#: message the person would see is recorded instead
-for _mod in ("functions", "import_operators.importer_emjson", "import_operators.importer_graphml",
-             "import_operators.import_EMdb"):
-    try:
-        _m = importlib.import_module("emtools_wc." + _mod)
-        if hasattr(_m, "show_popup_message"):
-            _m.show_popup_message = _record_popup
-    except Exception as _exc:  # noqa: BLE001
-        print("[EMT-A] popup patch", _mod, _exc)
+class _GuiApp:
+    """bpy.app as the GUI sees it: ``background`` False, the rest bpy.app's."""
+    background = False
+
+    def __getattr__(self, k):
+        return getattr(bpy.app, k)
+
+
+class _GuiBpy:
+    app = _GuiApp()
+
+    def __getattr__(self, k):
+        return getattr(bpy, k)
+
+
+class as_if_gui:
+    """Inside one case only: the em.json importer believes it has a window, and
+    the popup it would open is recorded (the message the person would see).
+    Outside it nothing is patched: in -b the importer must not open a popup at
+    all (D8, case DIF_D8 runs with the real show_popup_message)."""
+
+    def __enter__(self):
+        self.m = M("import_operators.importer_emjson")
+        self.saved = (self.m.bpy, self.m.show_popup_message)
+        self.m.bpy, self.m.show_popup_message = _GuiBpy(), _record_popup
+        return self
+
+    def __exit__(self, *exc):
+        self.m.bpy, self.m.show_popup_message = self.saved
+        return False
 
 C = bpy.context
 SC = C.scene
@@ -810,6 +831,35 @@ def FR_VIS_008():
              collections=cols)
 
 
+@case
+def DIF_D9():
+    """D9 · the label lives in Layouts › generated_labels_<camera>; a .blend
+    whose camera collection is still the legacy «CAMS» keeps working."""
+    if STATE.get("label") is None:
+        _labels()
+    lab = bpy.data.objects.get("_generated.EMTA_Cam.US1")
+    lc = bpy.data.collections.get("generated_labels_EMTA_Cam")
+    lay = bpy.data.collections.get("Layouts")
+    ok_new = bool(lab and lc and lay and lab.name in lc.objects and lc.name in lay.children
+                  and [c.name for c in lab.users_collection] == [lc.name])
+    seen_new = (lab.name if lab else None, [c.name for c in lab.users_collection] if lab else None,
+                bool(lay and lc and lc.name in lay.children))
+    # legacy: rename the camera collection to CAMS and create the label again
+    lay.name = "CAMS"
+    try:
+        r2, lab2 = _labels()
+        cams = bpy.data.collections.get("CAMS")
+        ok_old = bool(lab2 and cams and lab2.name in lc.objects and lc.name in cams.children
+                      and bpy.data.collections.get("Layouts") is None)
+        cols2 = [c.name for c in lab2.users_collection] if lab2 else None
+    finally:
+        bpy.data.collections["CAMS"].name = "Layouts"
+    return R("PASSA" if ok_new and ok_old else "NON PASSA", "H",
+             f"label '{seen_new[0]}' in {seen_new[1]}; "
+             f"'{lc.name if lc else None}' child of Layouts={seen_new[2]} "
+             f"(ok={ok_new}); with the legacy collection name CAMS: label in {cols2} (ok={ok_old})")
+
+
 # ── Stratigraphy Manager ────────────────────────────────────────────────────
 @case
 def FR_US_002():
@@ -941,8 +991,8 @@ def FR_US_005():
     esito = "PASSA" if ok_name and ok_desc else ("PARZIALE" if ok_name else "NON PASSA")
     return R(esito, "H",
              f"EM_STRAT_UL_List.filter_items: 'USV1' → {by_name}; description term 'signinum' "
-             f"(US2: 'Floor in opus signinum') → {by_desc}. The search reads name + alt labels, "
-             f"not the description")
+             f"(US2: 'Floor in opus signinum') → {by_desc}. The search reads name + alt labels "
+             f"+ description")
 
 
 def _detail_fields(name):
@@ -1279,19 +1329,22 @@ def FR_EXP_001():
     STATE["exp_US"] = e
     records = e["names"] == TABLES["US/USV"] and e["widths"] == [4]
     # the 4th column, «Type»: 1.4.3 wrote the unit's type (convert_shape2type(shape)[1])
-    types = {r_[0].strip(): r_[3].strip() for r_ in e["rows"] if len(r_) >= 4}
-    typed = all(types.values())
+    types = {r_[0]: r_[3] for r_ in e["rows"] if len(r_) >= 4}
+    node_types = {u.name: u.node_type for u in EM.stratigraphy.units}
+    typed = all(types.values()) and types == node_types
     # and with «Only elements with proxies»
     C.window_manager.export_tables_vars.table_type = "US/USV"
     p2 = os.path.join(WORK, "export_US_USV_proxies.csv")
     bpy.ops.export.uuss_data(filepath=p2, only_UUSS_with_proxies=True, header_line=True)
     rows2 = list(csv.reader(open(p2, encoding="utf-8").read().splitlines()[1:], delimiter="\t"))
-    types2 = {r_[0].strip(): r_[3].strip() for r_ in rows2 if len(r_) >= 4}
-    esito = "PASSA" if records and typed else ("PARZIALE" if records else "NON PASSA")
+    types2 = {r_[0]: r_[3] for r_ in rows2 if len(r_) >= 4}
+    with_proxy = sorted(n for n, (_c, _d, _e, px) in UNITS.items() if px)
+    proxies_ok = sorted(types2) == with_proxy and all(types2[n] == node_types[n] for n in types2)
+    esito = "PASSA" if records and typed and proxies_ok else ("PARZIALE" if records else "NON PASSA")
     return R(esito, "H",
              f"US/USV → {e['n']} rows, names {e['names']}, tab fields per row {e['widths']}; header "
-             f"'{e['header']}'; «Type» column per unit {types} (filled={typed}); only-with-proxies export "
-             f"{types2}")
+             f"'{e['header']}'; «Type» column per unit {types} (= node_type: {typed}); only-with-proxies export "
+             f"{types2} (the units with a proxy {with_proxy}: {proxies_ok})")
 
 
 def _all_tables():
@@ -1342,10 +1395,14 @@ def NFR_INT_005():
     records_ok = all(o["names"] == TABLES[t] for t, o in out.items())
     consistent = all(len(o["widths"]) == 1 and o["header_fields_tab"] == o["widths"][0]
                      for o in out.values())
+    no_blank = all(not f.startswith(" ") for o in out.values() for r_ in o["rows"] for f in r_) and \
+        all(not f.startswith(" ") for o in out.values()
+            for f in next(csv.reader([o["header"]], delimiter="\t")))
+    consistent = consistent and no_blank
     esito = "PASSA" if records_ok and consistent else ("PARZIALE" if records_ok else "NON PASSA")
     return R(esito, "H",
              f"parsed with csv (tab): records right={records_ok}; header and rows with the same "
-             f"number of fields={consistent}: {detail}")
+             f"number of fields and no leading blank={consistent}: {detail}")
 
 
 @case
@@ -1448,14 +1505,16 @@ def NFR_REL_001():
 
 
 def _row_status_icon(i):
-    """The status light the graph row draws (EMTOOLS_UL_files): green 04 / red 01."""
+    """The status light the graph row draws (EMTOOLS_UL_files): green 04 / red 01 /
+    the warning ERROR when a loaded graph's file is gone from disk (D7)."""
     ul = _ul("em_setup.ui", "EMTOOLS_UL_files")
     Rec.log = []
     try:
         ul.draw_item(FakeUL(""), C, Rec(), EM, EM.graphml_files[i], "NONE", EM, "active_file_index", i)
     except Exception as exc:  # noqa: BLE001
         return f"error {exc}"
-    icons = [e[2] for e in Rec.log if e[0] == "label" and str(e[2]).startswith(("SEQUENCE_COLOR", "STRIP_COLOR"))]
+    icons = [e[2] for e in Rec.log if e[0] == "label"
+             and (str(e[2]).startswith(("SEQUENCE_COLOR", "STRIP_COLOR")) or e[2] == "ERROR")]
     icons += [e[3].get("icon") for e in Rec.log if e[0] == "operator" and str(e[3].get("icon", "")).startswith(("SEQUENCE", "STRIP"))]
     return icons or [e[2] for e in Rec.log if e[0] == "label"][:3]
 
@@ -1498,7 +1557,8 @@ def NFR_REL_003():
         EM.active_file_index = 0
         n_pop = len(POPUPS)
         try:
-            r = getattr(bpy.ops, "import").em_emjson(file_index=0)
+            with as_if_gui():
+                r = getattr(bpy.ops, "import").em_emjson(file_index=0)
         except Exception as exc:  # noqa: BLE001
             r = f"exception {exc}"
         connected = gg(GID) is not None and len(gg(GID).nodes) > 0
@@ -1515,23 +1575,27 @@ def NFR_REL_003():
     good_light = _row_status_icon(entry_index())
     moved = EMJSON + ".moved"
     os.rename(EMJSON, moved)
+    n_pop = len(POPUPS)
     try:
-        r_stale = reload_graph()
+        with as_if_gui():
+            r_stale = reload_graph()
     except Exception as exc:  # noqa: BLE001
         r_stale = f"ERROR: {exc}".strip()
+    stale_popup = POPUPS[n_pop:][:1]
     stale_light = _row_status_icon(entry_index())
     stale_units = len(EM.stratigraphy.units)
     os.rename(moved, EMJSON)
     results["loaded, then file missing + Reload"] = {
         "r": str(r_stale), "row_light_before": good_light, "row_light_after": stale_light,
-        "units_still_listed": stale_units}
-    stale_green = stale_light == good_light
+        "units_still_listed": stale_units, "popup": stale_popup}
+    stale_green = stale_light == good_light or stale_light != ["ERROR"]
+    popups_ok = all(v.get("popup") for v in results.values())
     STATE["rel003"] = results
-    esito = ("PARZIALE" if stale_green else "PASSA") if ok else "NON PASSA"
+    esito = ("PARZIALE" if stale_green or not popups_ok else "PASSA") if ok else "NON PASSA"
     return R(esito, "H+L",
-             f"per invalid case: {results}. Fresh slot on a bad file: ERROR report (+ popup for unreadable "
-             f"files), no graph registered, red light. Loaded graph whose file then goes missing: Reload "
-             f"reports ERROR but the row light stays {stale_light} and the lists keep the old graph",
+             f"per invalid case: {results}. Fresh slot on a bad file: ERROR report + popup (recorded as if "
+             f"in the GUI), no graph registered, red light. Loaded graph whose file then goes missing: Reload "
+             f"reports ERROR + popup {stale_popup}, the row light turns to {stale_light} (was {good_light})",
              extra=results)
 
 
@@ -2079,9 +2143,44 @@ def OR_PKG_002():
              f"(the add-on list step itself is Blender's)")
 
 
+@case
+def DIF_D8():
+    """D8 · in -b an em.json that cannot be read gives an error in the log and
+    no popup: no crash. Runs with the real show_popup_message (nothing patched):
+    if the guard were missing Blender 5.2 would segfault here."""
+    imp = M("import_operators.importer_emjson")
+    real = imp.show_popup_message is M("functions").show_popup_message and imp.bpy is bpy
+    bad = os.path.join(WORK, "d8_invalid.em.json")
+    with open(bad, "w") as fh:
+        fh.write("{ not json")
+    locked = os.path.join(WORK, "d8_locked.em.json")
+    shutil.copy2(EMJSON, locked)
+    os.chmod(locked, 0)
+    missing = os.path.join(WORK, "d8_missing.em.json")
+    out = {}
+    n_pop = len(POPUPS)
+    try:
+        for k, p in (("invalid", bad), ("inaccessible", locked), ("missing", missing)):
+            try:
+                r = getattr(bpy.ops, "import").em_emjson(filepath=p)
+            except Exception as exc:  # noqa: BLE001 — the ERROR report, as -b logs it
+                r = f"ERROR {exc}".strip()
+            out[k] = r if isinstance(r, str) else str(r)
+    finally:
+        os.chmod(locked, 0o600)
+        while len(EM.graphml_files):
+            EM.graphml_files.remove(0)
+        load_graph()
+    logged = all(v.startswith("ERROR") and "em.json" in v for v in out.values())
+    ok = real and logged and len(POPUPS) == n_pop
+    return R("PASSA" if ok else "NON PASSA", "H",
+             f"-b, real show_popup_message={real}: {out}; no popup opened "
+             f"({len(POPUPS) - n_pop} recorded), Blender still running")
+
+
 # ═════════════════════════════════════════════════════════════════════════════
 RESULTS = {}
-ORDER_LAST = ("NFR_USA_009", "NFR_MNT_002", "NFR_POR_005", "OR_PKG_002")
+ORDER_LAST = ("NFR_USA_009", "NFR_MNT_002", "DIF_D8", "NFR_POR_005", "OR_PKG_002")
 ordered = [c for c in CASES if c.__name__ not in ORDER_LAST] + \
           [c for n in ORDER_LAST for c in CASES if c.__name__ == n]
 for fn in ordered:

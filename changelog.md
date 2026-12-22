@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — The defects of the baseline acceptance test (MICRO EMT-A2, 22 December 2026)
+- D1 · `EM (csv)` US/USV: the «Type» column holds the unit's node type, no longer the (empty) shape.
+- D2 · `EM (csv)` «Only elements with proxies»: exports the units that have a proxy in the scene (the 1.6 «in scene» icon is `LINKED`).
+- D6 · `EM (csv)` US/USV, Sources, Extractors: header and rows written with `csv.writer` and a tab delimiter, no leading blank in the fields.
+- D4 · RM list: the search box filters the rows again (`RM_UL_List.filter_items` applies `filter_name`).
+- D5 · Stratigraphy list: the search finds a unit by its description too.
+- D3 · Paradata, full list: a combiner shows its link when `sources` is empty, from `url` and then `data.url` (as an em.json graph carries it).
+- D7 · EM Setup graph row: the status light turns to a warning when a loaded graph's file is gone from disk; «file not found» at Reload also opens a popup.
+- D8 · em.json import in background (`-b`): no popup is opened when the file cannot be read (Blender 5.2 crashed); the error goes to the log.
+- D9 · Labels: created in `Layouts › generated_labels_<camera>` (the legacy collection name `CAMS` is still read); «Move to Layouts» creates `Layouts`, not `CAMS`.
+
 ### Added — EM Tools reads the repositories of extensions (19 November 2026)
 - MICRO-PL26, row X6 of the extensions plan. Preferences ▸ Community
   packages ▸ «Repositories»: the SAME repositories EMStudio reads
