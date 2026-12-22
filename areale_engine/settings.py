@@ -1,6 +1,13 @@
 """
 PropertyGroup definitions for the Surface Areale system.
 Stores settings and state for surface proxy creation on Representation Models.
+
+MICRO EMT-B (22 Dec 2026) · was ``surface_areale/data.py``. The panel is gone
+(EMStudio's «Annotate surface»); these settings stay registered by
+``em_props`` — the bridge ``empkg.areale_from_graph`` reads the target RM and
+the parameters from them, and the .blend files keep what they carry. The
+drawing state (``is_drawing``, ``drawing_phase``, the pencil's colour) is
+read by nobody now; it goes with the settings' review in 1.7.
 """
 
 import bpy

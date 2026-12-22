@@ -22,7 +22,8 @@ from bpy.props import (
 from bpy.types import PropertyGroup
 
 # Import from submodules
-from .proxy_box_creator.data import ProxyBoxSettings, ProxyBoxPointSettings
+# EMT-B · the Proxy Box is retired; its settings stay registered (1.6)
+from .proxy_box_settings import ProxyBoxSettings, ProxyBoxPointSettings
 from .anastylosis_manager import AnastylisisItem, AnastylisisSettings, AnastylosisSFNodeItem
 from .stratigraphy_manager.data import EMListItem, EMreusedUS
 from .epoch_manager.data import EPOCHListItem, EMUSItem
@@ -45,7 +46,8 @@ from .em_setup.properties import (
 from .em_base_props import EMviqListErrors, EDGESListItem, EMListParadata, EM_Other_Settings
 
 # Import Surface Areale
-from .surface_areale.data import SurfaceArealeSettings
+# EMT-B · Surface Areas is retired; the settings serve the areale engine
+from .areale_engine.settings import SurfaceArealeSettings
 
 
 # =====================================================

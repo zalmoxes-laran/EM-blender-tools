@@ -129,3 +129,23 @@ From MICRO EMT-B (22 December 2026, decisions of E.D. on the sketch «EM Tools
   (P3, 6 Oct 2026). The tab is gone: everything it held is a child of one of
   the four workstations of the tab «EM» (`workstations.py`: Graph & Time,
   Model Workshop, Refinement, Delivery).
+- `proxy_box_creator/` — the **Proxy Box** (its panel and its nine
+  `proxybox.*` operators) and the bridge «Point from the graph»
+  (`empkg.proxybox_point_from_graph`, which drove `proxybox.record_point`;
+  taken out of `community_packages/operators.py`). E.D.: «puoi già toglierli».
+  The box is made in EMStudio (Space ▸ Seven-point box, Wall from plan, From
+  elevation) and refined here as an object. Kept live: the two PropertyGroups
+  (`proxy_box_settings.py`, registered by `em_props` for 1.6, so the .blend
+  files lose nothing; they go in 1.7) and `_next_shared_us_number` (now in
+  `us_helpers.py`, used by `strat.add_us_suggest_next`).
+- `surface_areale/` (`__init__.py`, `operators.py`, `ui.py`, `benchmark.py`)
+  — **Surface Areas**: its two panels, the pencil and six operators. The areal
+  is drawn in EMStudio (Space ▸ Annotate surface). Kept live, without a panel,
+  as `areale_engine/`: `strategies.py`, `contour_builder.py`, `postprocess.py`,
+  the settings (`settings.py`, was `data.py`) and `ring.py`
+  (`build_areale_from_ring` and its tail `_postprocess_areale`, from
+  `operators.py`), because the bridge `empkg.areale_from_graph` uses them.
+- `proxy_surface_tools.py` — the container «Proxy & surface tools»: with the
+  two tools gone it held only Offset proxy, now a child of Refinement.
+- For one release the workstation Refinement shows the box «Now in EMStudio»
+  (`workstations.EM_PT_retired_in_refinement`, the texts in `retired_tools`).

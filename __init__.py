@@ -396,12 +396,10 @@ if DEPENDENCIES_LOADED:
             proxy_to_rm_projection,
             cronofilter,
             landscape_system,
-            proxy_box_creator,
             viewport_overlay,
             em_base_props,  # ← Base PropertyGroup classes
             em_props,
             debug_graph_connections,  # Debug operator
-            surface_areale,  # Surface Areale proxy creation
             readings_view,  # 3D readings (point/line/polyline) via s3Dgraphy glTF, read-only
             community_packages,  # MICRO-PL12 (W9): the community packages of ~/.s3dgraphy, read
             em_scripting,  # MICRO-PL19 (W16): em in Blender — the host, EM ▸ Plugin, the EM console
@@ -414,7 +412,6 @@ if DEPENDENCIES_LOADED:
             provenance_card,  # D1: «Where it comes from», the DTC of one asset as a card
             publication_deck_ui,  # NIGHT-DECK: the Publication Deck (EM Bridge)
             shelf_tool,  # Shelf v2 C1: absorbed into Resources & Shelf (EM16-UX)
-            proxy_surface_tools,  # EM16-UX: container for the drawing tools
             em_header_menu,  # EM16-UX/C: the EM menu in the 3D View header
             retired_tools,  # EMT-B: the registry of the retired tools (PX4 § C.0)
         )
@@ -704,11 +701,8 @@ def _core_independent_modules():
         # nessun altro pannello: legge il grafo attivo e una property di scena
         # sua, e disegna una cache. Il calcolo sta fuori, senza `bpy`.
         publication_deck_ui,
-        # EM16-UX · il contenitore degli strumenti di disegno. In FASE 1 perché
-        # è vuoto e non dipende da niente, e i suoi tre figli (Proxy Box,
-        # Surface Areas, Proxy Inflate) si registrano più tardi: il parent deve
-        # esserci prima di loro, non viceversa.
-        proxy_surface_tools,
+        # EMT-B · the container «Proxy & surface tools» is in _dead_code:
+        # Offset proxy is a child of the workstation Refinement
         # EM16-UX/C · il menu EM in testata. Qui perché non dipende da nessun
         # pannello: si aggancia a `VIEW3D_MT_editor_menus`, che c'è sempre.
         em_header_menu,
@@ -784,7 +778,7 @@ def register_modules():
         # EM16-UX: il parent non è più il Visual Manager ma
         # EM_PT_proxy_surface_tools, registrato in FASE 1. La fase resta
         # questa perché l'ordine va bene comunque: il parent c'è già.
-        proxy_offset,  # U2 · figlio di EM_PT_proxy_surface_tools (il gonfiaggio è in _dead_code)
+        proxy_offset,  # U2 · EMT-B: figlio della postazione Refinement (il gonfiaggio è in _dead_code)
         proxy_to_rm_projection, # Potrebbe dipendere dai pannelli visual
     ]
     
@@ -805,12 +799,8 @@ def register_modules():
     # FASE 5: Tapestry is an add-on of its own since E3 (EM Tapestry, it
     # leans on EM Tools for epochs and proxies): see companions.py
 
-    # FASE 6: Surface Areale system
-    try:
-        surface_areale.register()
-        logger.debug(f"Registered surface areale system")
-    except Exception as e:
-        logger.error(f"Error registering surface areale: {e}")
+    # FASE 6: Surface Areale — EMT-B: retired (EMStudio, «Annotate surface»);
+    # its engine (areale_engine/) registers nothing
 
     # FASE 7: Georef Manager (DP-56)
     try:
@@ -930,13 +920,6 @@ def unregister_modules():
         logger.debug("Unregistered georef manager")
     except Exception as e:
         logger.warning(f"Error unregistering georef manager: {e}")
-
-    # FASE 0: Surface Areale (va rimosso per primo)
-    try:
-        surface_areale.unregister()
-        logger.debug(f"Unregistered surface areale")
-    except Exception as e:
-        logger.warning(f"Error unregistering surface areale: {e}")
 
 
     # FASE 2: Landscape system
@@ -1062,14 +1045,7 @@ def register():
     if MODULE_IMPORT_SUCCESS:
         register_modules()
 
-    # 5. Register proxy_box_creator AFTER all other modules
-    #    (needs Scene.em_tools to exist)
-    if MODULE_IMPORT_SUCCESS:
-        try:
-            proxy_box_creator.register()
-            logger.info("Registered proxy_box_creator")
-        except Exception as e:
-            logger.error(f"Error registering proxy_box_creator: {e}")
+    # 5. (proxy_box_creator: EMT-B, retired — EMStudio, «Seven-point box»)
     
     # 7. Add menu items
     if MODULE_IMPORT_SUCCESS:
@@ -1097,13 +1073,7 @@ def unregister():
         except Exception as e:
             logger.warning(f"Error removing menu function: {e}")
 
-    # 2. Unregister proxy_box_creator FIRST (before other modules)
-    if MODULE_IMPORT_SUCCESS:
-        try:
-            proxy_box_creator.unregister()
-            logger.info("Unregistered proxy_box_creator")
-        except Exception as e:
-            logger.warning(f"Error unregistering proxy_box_creator: {e}")
+    # 2. (proxy_box_creator: EMT-B, retired)
 
     # 3. Unregister other modules
     if MODULE_IMPORT_SUCCESS:

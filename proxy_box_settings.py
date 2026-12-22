@@ -1,12 +1,23 @@
-"""Data structures for the Proxy Box Creator (DP-47 / DP-07 flow).
+"""The settings of the retired Proxy Box (MICRO EMT-B, E.D. 22 Dec 2026).
+
+The Proxy Box left EM Tools for EMStudio's «Seven-point box»
+(``_dead_code/proxy_box_creator/``; the registry ``retired_tools``). Its two
+PropertyGroups, ``ProxyBoxSettings`` and ``ProxyBoxPointSettings``
+(``scene.em_tools.proxy_box``), stay registered by :mod:`em_props` for this
+version, so a .blend that carries them opens without losing anything; they go
+in 1.7. This was ``proxy_box_creator/data.py``, moved unchanged but for two
+imports (the RM test now from ``areale_engine.postprocess``; the extractor
+numbering, which lived in the retired operators, is gone).
+
+What follows is its original description.
+
+Data structures for the Proxy Box Creator (DP-47 / DP-07 flow).
 
 The ProxyBox Creator is anchored on a DocumentNode (Step 1); the seven
 measurement points (Step 2) then inherit that document by default, so
 the extractors end up chained to a single source. The proxy name is
 derived from the active Stratigraphic Unit at Create time — it is not
 stored on the settings.
-
-PropertyGroup registration lives in :mod:`em_props`.
 """
 
 import bpy  # type: ignore
@@ -37,7 +48,7 @@ def _on_target_mesh_update(self, context):
     if obj is None:
         return
     try:
-        from ..surface_areale.postprocess import (
+        from .areale_engine.postprocess import (
             is_mesh_an_rm, find_rm_document)
         from s3dgraphy import get_graph
     except Exception:
@@ -79,26 +90,10 @@ def _retro_propagate_anchor_to_points(self, context):
     doc_name = (self.document_node_name or "").strip()
     if not doc_id or not doc_name:
         return
-    try:
-        from .operators import _next_extractor_for_doc, _active_graph
-    except Exception:
-        return
-    _gi, graph = _active_graph(context)
-    used_existing = [p.extractor_id for p in self.points[:7]
-                     if p.extractor_id
-                     and p.source_document == doc_name]
-    for p in self.points[:7]:
-        if not p.is_recorded:
-            continue
-        if p.source_document_id:
-            continue  # explicit per-point override — leave alone
-        p.source_document = doc_name
-        p.source_document_name = doc_name
-        p.source_document_id = doc_id
-        if not p.extractor_id:
-            ext = _next_extractor_for_doc(graph, doc_name, used_existing)
-            p.extractor_id = ext
-            used_existing.append(ext)
+    # EMT-B · the Proxy Box is retired (``_dead_code/proxy_box_creator/``):
+    # its operators, which computed the extractor ids, are gone. The settings
+    # stay registered for the .blend files; nothing edits them any more.
+    return
 
 
 def _on_propagate_toggle(self, context):

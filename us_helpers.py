@@ -493,3 +493,48 @@ def draw_us_create_widget(layout, scene, owner,
         draw_activity_picker(layout, scene, owner, activity_prop,
                               epoch_name=picked_epoch or None,
                               text="Activity")
+
+
+# EMT-B (22 Dec 2026) · moved here from the retired Proxy Box
+# (``_dead_code/proxy_box_creator/operators.py``): ``strat.add_us_suggest_next``
+# draws its shared numbering from it.
+def _next_shared_us_number(graph, target_node_type: str,
+                            us_types_pool) -> str:
+    """Return the next free numbered name drawn from a **shared
+    pool** across every stratigraphic type in ``us_types_pool``.
+
+    Unlike :func:`canonical_document_helpers.get_next_numbered_name`,
+    which only counts nodes whose NAME matches the prefix pattern,
+    this helper scans every node whose ``node_type`` is in the pool
+    and extracts the trailing digits from the name. That way
+    ``SU001``, ``USV125``, ``SF.20102`` etc. all contribute to the
+    same ``used`` set — the prefix is irrelevant, only the integer
+    at the end matters.
+
+    Returns ``f"{target_node_type}.<n>"`` with ``n`` = smallest free
+    integer from 1.
+    """
+    import re
+    trailing = re.compile(r'(\d+)$')
+    used: set = set()
+    if graph is not None:
+        for node in graph.nodes:
+            nt = getattr(node, 'node_type', '') or ''
+            if nt not in us_types_pool:
+                continue
+            name = getattr(node, 'name', '') or ''
+            if not isinstance(name, str):
+                continue
+            m = trailing.search(name)
+            if m:
+                try:
+                    used.add(int(m.group(1)))
+                except ValueError:
+                    continue
+    if not used:
+        return f"{target_node_type}.1"
+    hi = max(used)
+    for n in range(1, hi + 2):
+        if n not in used:
+            return f"{target_node_type}.{n}"
+    return f"{target_node_type}.{hi + 1}"

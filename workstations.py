@@ -58,6 +58,8 @@ MESSAGES.update({
     "Send to EMStudio needs EMStudio connected (Where you work)": {
         "it_IT": "«Send to EMStudio» vuole EMStudio collegato (Where you work)"},
     "experimental": {"it_IT": "sperimentale"},
+    "Now in EMStudio": {"it_IT": "Ora in EMStudio"},
+    "On the model": {"it_IT": "Sul modello"},
 })
 
 
@@ -124,6 +126,47 @@ class EM_PT_ws_refinement(bpy.types.Panel):
 
     def draw(self, context):
         _subtitle(self.layout, "What only Blender does well")
+
+
+def _draw_areale_bridge(layout, context):
+    """Under the box of Surface Areas: the way an areal made in EMStudio
+    comes back (``empkg.areale_from_graph``, MICRO-PL12): the target model
+    and the command. Its only button was in the Surface Areas panel, now in
+    ``_dead_code``; without this row the bridge would be reachable from F3
+    only, and its poll wants a target RM nobody could set."""
+    settings = getattr(context.scene.em_tools, "surface_areale", None)
+    if settings is None:
+        return
+    box = layout.box()
+    row = box.row(align=True)
+    row.prop(settings, "target_rm", text="On the model")
+    sub = box.row(align=True)
+    sub.prop(settings, "linked_us_name", text="Unit")
+    box.operator("empkg.areale_from_graph", icon="NODETREE")
+
+
+class EM_PT_retired_in_refinement(bpy.types.Panel):
+    """Proxy Box and Surface Areas left for EMStudio: the boxes that say so,
+    for one release (the registry ``retired_tools``)"""
+    bl_idname = "EM_PT_retired_in_refinement"
+    bl_label = "Now in EMStudio"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = "EM"
+    bl_parent_id = REFINEMENT
+    bl_order = 9
+
+    def draw_header(self, context):
+        self.layout.label(text="", icon="INFO")
+
+    def draw(self, context):
+        from . import retired_tools as rt
+        for r in rt.REGISTRY:
+            if r.box_in != REFINEMENT or r.state != rt.REMOVED:
+                continue
+            rt.draw_box(self.layout, r)
+            if r.key == "surface_areas":
+                _draw_areale_bridge(self.layout, context)
 
 
 def _draw_proxies(layout, context):
@@ -194,7 +237,8 @@ class EM_PT_ws_delivery(bpy.types.Panel):
 
 
 CLASSES = (EM_PT_ws_graph_time, EM_PT_ws_model_workshop,
-           EM_PT_ws_refinement, EM_PT_ws_delivery)
+           EM_PT_ws_refinement, EM_PT_ws_delivery,
+           EM_PT_retired_in_refinement)
 
 
 def register():

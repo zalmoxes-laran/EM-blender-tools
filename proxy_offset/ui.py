@@ -1,4 +1,5 @@
-"""U2 · the panel of «Offset proxy», under Proxy & surface tools."""
+"""U2 · the panel of «Offset proxy», in the workstation Refinement (EMT-B;
+it was under Proxy & surface tools, now in _dead_code)."""
 
 import bpy
 from bpy.types import Panel

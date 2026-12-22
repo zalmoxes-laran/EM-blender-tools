@@ -2668,8 +2668,7 @@ class STRAT_OT_add_us_suggest_next(Operator):
 
         if self.shared_numbering:
             from ..us_types import US_PROPER_TYPES
-            from ..proxy_box_creator.operators import (
-                _next_shared_us_number)
+            from ..us_helpers import _next_shared_us_number
             proposed = _next_shared_us_number(
                 graph, self.us_type, US_PROPER_TYPES)
         else:
