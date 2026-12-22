@@ -196,6 +196,16 @@ class RM_UL_List(UIList):
         items = getattr(data, propname)
         filter_flags = [self.bitflag_filter_item] * len(items)
         order: list = []
+        # D4: a UIList with its own filter_items loses Blender's name
+        # filter, so apply the search text here (as EM_STRAT_UL_List does).
+        flt = (self.filter_name or "").strip().casefold()
+        if flt:
+            for i, item in enumerate(items):
+                ok = flt in item.name.casefold()
+                if self.use_filter_invert:
+                    ok = not ok
+                if not ok:
+                    filter_flags[i] = 0
         if active_container is None:
             return filter_flags, order
         ac = active_container(context.scene)

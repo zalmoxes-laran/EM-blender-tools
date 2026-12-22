@@ -318,9 +318,13 @@ def populate_combiner_node(scene, node, index, graph=None):
     em_item.name = node.name
     em_item.icon = check_objs_in_scene_and_provide_icon_for_list_element(node.name, graph=graph)
     em_item.id_node = node.node_id
-    raw_url = node.sources[0] if node.sources else ""
+    # D3: an em.json combiner carries no ``sources``; fall back on its
+    # ``url`` and then on ``data.url`` (where the em.json round-trip keeps it).
+    raw_url = (node.sources[0] if getattr(node, 'sources', None) else "") \
+        or getattr(node, 'url', "") \
+        or (getattr(node, 'data', None) or {}).get('url', "")
     em_item.url = clean_value_for_ui(raw_url)
-    em_item.icon_url = "CHECKBOX_HLT" if node.sources else "CHECKBOX_DEHLT"
+    em_item.icon_url = "CHECKBOX_HLT" if raw_url else "CHECKBOX_DEHLT"
     em_item.description = node.description
     return index + 1
 

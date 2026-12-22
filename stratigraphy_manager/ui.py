@@ -43,14 +43,15 @@ class EM_STRAT_UL_List(UIList):
     def filter_items(self, context, data, propname):
         """A1 · the search finds a unit by its name OR by one of its
         alternative labels («1004» finds 1.US10 when the 2013 report calls it
-        US 1004); the order stays the list's."""
+        US 1004) or by its description; the order stays the list's."""
         items = getattr(data, propname)
         flt = (self.filter_name or "").strip().casefold()
         if not flt:
             return [], []
         flags = []
         for it in items:
-            hay = f"{it.name} {getattr(it, 'alt_labels', '')}".casefold()
+            hay = (f"{it.name} {getattr(it, 'alt_labels', '')} "
+                   f"{getattr(it, 'description', '')}").casefold()
             ok = flt in hay
             if self.use_filter_invert:
                 ok = not ok
