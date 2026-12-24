@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — Blender follows EMStudio (MICRO EMT-F, 25 December 2026)
+- In «With EMStudio» the study can now be opened in EMStudio and arrive here: a new sidecar message, `study_offer` (`{path, graph_id, graph_code, reason}`, the path of the SAVED em.json on this computer), answered with `study_offer_result` (`{accepted, reason, path, loaded_graphs, active, proxies_loaded, proxies_missing, models_on_disk, models_only_in_room}`). The transport is unchanged (Blender still serves 127.0.0.1); the road the other way (load in Blender → EMStudio receives the snapshot) is unchanged too.
+- The four rules: an empty Blender loads the whole em.json with the usual importer (every graph, the shelf), activates the offered graph and brings the proxies from `proxies/<code>/` beside the em.json, named as «Write proxy files» names them (`<code>.<unit>`, collection «Proxy»; a glb whose digest is not the graph's is brought and flagged); the same study only activates the graph; another open study is refused with a reason that names its file; the entry gate at «Nothing» refuses with the reason («Selection» and «Everything» accept).
+- When the offer is accepted the snapshot EMStudio asked for leaves by itself, once, after the answer and with the proxies already counted in `scene_proxies`.
+- The representation models are not loaded by the offer: they are counted with the plan of «Compose a .blend from the graph» (on this disk, beside the em.json or in `em_cache/files`; only in the room). «Bring the models of this study», in Model Workshop, brings those on this disk into the scene (one object per model, in its container's collection, with the graph's tags). Nothing is downloaded.
+- «Where you work» says «Waiting for EMStudio: open a study there and it arrives here» when EMStudio is connected and nothing is loaded, and, after an accepted offer, the study's name with its graphs, proxies and models.
+- The connector descriptor declares what this host receives (`vendor.receives`, `study_offer` included), so EMStudio can tell a Blender that does not receive studies yet.
+
+### Tests — MICRO EMT-F
+- `test_study_offer.py` (new, no Blender): the four rules, the proxies found in their folder (digest matching, flagged, missing, orphans, a unit with a separator), the models split by where their bytes are, the panel's lines.
+- `blender_regression_sidecar_offer.py` (new, Blender 5.2, a real sidecar server and a fake WebSocket client): `request_snapshot` then `study_offer` on the two-graph file of the multigraph check; the result, the snapshot arrived by itself, the proxies in the scene, the four rules, the panel and the descriptor.
+
 ### Changed — The fourth workstation is «Exchange» (MICRO EMT-E, 22 December 2026)
 - «Delivery» is now «Exchange» (Italian «Lo scambio», through Blender's translations): the boundary of Blender, in and out. `EM_PT_ws_delivery` is renamed `EM_PT_ws_exchange`; the Shelf's entry in the retired tools registry follows its panel.
 - Exchange holds, in this order: the link with EMStudio (sidecar: «Write proxy files…», «Send to EMStudio»), the room (enter, leave, «Bring into a room…»), Files (with the cache on disk and the «on the disk / only in the room» states), the Shelf beside them, Project storage, the Publication Deck, the exports (now a child panel, the last one).
