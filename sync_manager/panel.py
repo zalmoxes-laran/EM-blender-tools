@@ -90,6 +90,11 @@ def draw_mode_row(layout, context, tools=None) -> None:
     if tools is not None:
         row.separator()
         tools(row)
+    if c.get("line"):
+        # EMT-F · a sentence to read (waiting for EMStudio's study, or the
+        # study it sent): no gesture, so not an action row
+        for i, text in enumerate(where.wrap(c["line"]["text"], 48)[:3]):
+            layout.label(text=text, icon=c["line"]["icon"] if i == 0 else "BLANK1")
     a = c["action"]
     if a:
         fix = layout.row(align=True)

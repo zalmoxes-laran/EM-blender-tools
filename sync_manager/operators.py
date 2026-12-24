@@ -910,6 +910,46 @@ def _send_snapshot_unavailable(context, elencati=None) -> None:
     }, source=_SOURCE)))
 
 
+#: EMT-F · vero mentre `study_offer.receive` apre lo studio che EMStudio offre.
+_offerta_in_corso = False
+
+#: EMT-F · un messaggio del drain ha cambiato il grafo attivo: i messaggi che
+#: seguono nello stesso drain lo rileggono.
+_grafo_cambiato = False
+
+
+def _handle_study_offer(payload: dict, context) -> dict:
+    """EMT-F · EMStudio guida, EM Tools segue (E.D., 23 dic 2026).
+
+    Lo studio salvato in EMStudio si apre qui con l'importatore di sempre
+    (`study_offer.receive`: le quattro regole, il grafo attivato, i proxy dai
+    file, i modelli contati), si risponde `study_offer_result`, e se è stato
+    accettato lo snapshot in attesa (B1) parte DA SÉ: EMStudio non deve
+    chiederlo di nuovo. Non governato dal cancello come select/op: la regola
+    4 lo legge dentro `receive`, perché a un'offerta si RISPONDE anche quando
+    la si rifiuta."""
+    global _offerta_in_corso, _grafo_cambiato
+    from . import study_offer as so
+    _offerta_in_corso = True
+    try:
+        result = so.receive(payload, context, gate=_accept())
+    except Exception as exc:  # noqa: BLE001 — a un'offerta si risponde sempre
+        import traceback
+        traceback.print_exc()
+        result = so.empty_result(payload)
+        result["reason"] = f"Blender could not open the study: {type(exc).__name__}: {exc}"
+    finally:
+        _offerta_in_corso = False
+    srv = _server
+    if srv is not None and srv.running:
+        srv.broadcast(json.dumps(envelope(so.RESULT, result, source=_SOURCE)))
+    if result.get("accepted"):
+        _grafo_cambiato = True
+        grafo_caricato(context)
+        _redraw()
+    return result
+
+
 def grafo_caricato(context=None) -> bool:
     """B1 · un grafo è appena diventato disponibile: chi aspettava lo riceve.
 
@@ -922,6 +962,11 @@ def grafo_caricato(context=None) -> bool:
     """
     srv = _server
     if srv is None or not srv.running:
+        return False
+    if _offerta_in_corso:
+        # EMT-F · uno studio offerto da EMStudio si sta aprendo: l'importatore
+        # chiama qui a metà strada (il grafo attivo del file, i proxy non
+        # ancora in scena). Lo snapshot parte una volta sola, alla fine.
         return False
     if not (_snapshot_atteso or srv.client_count()):
         return False
@@ -1026,6 +1071,11 @@ def _handle_message(raw: str, context, graph, ok: bool):
         _annota(mtype, "answered snapshot_unavailable: no graph loaded",
                 chiavi=tuple(payload.keys()),
                 dettaglio=", ".join(elencati) or "no graph listed")
+    elif mtype == "study_offer":
+        esito = _handle_study_offer(payload, context)
+        _annota(mtype, ("accepted: " if esito.get("accepted") else "refused: ")
+                + str(esito.get("reason") or ""), chiavi=tuple(payload.keys()),
+                dettaglio=str(payload.get("path") or ""))
     elif mtype == "request_save":
         _save_emjson_on_host()
     elif mtype == "command":
@@ -1165,12 +1215,17 @@ def _drain_inbox():
     # C1 · la cintura: è cambiato il documento da quando l'abbiamo detto?
     _forse_annuncia_documento(context)
     _pending_repop = False
+    global _grafo_cambiato
+    _grafo_cambiato = False
     while srv is not None:
         try:
             raw = srv.inbox.get_nowait()
         except Exception:
             break
         _sicuro(raw, context, graph, ok)
+        if _grafo_cambiato:     # EMT-F · uno studio è arrivato: si rilegge
+            _grafo_cambiato = False
+            ok, graph = is_graph_available(context)
     # M2 · one session per graph: what a room sends applies to THAT room's
     # graph (an op does not name its graph), not to whichever graph is active.
     for room_graph_id, session in _rs.sessions():

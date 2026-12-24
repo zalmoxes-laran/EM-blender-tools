@@ -46,7 +46,7 @@ from __future__ import annotations
 from . import (asset_versions, backups, blend_compose, blend_detail, blend_lease, blend_officina, bring, entry, file_states, files_list, materialise, node_choice,
                open_in_emstudio, signin_ui,
                operators, panel, prepare_diagnosis, project_files, proxy_hook, room, rooms_ui,
-               scene_check, scene_package, windows)
+               scene_check, scene_package, study_offer, windows)
 
 
 def register():
@@ -62,6 +62,7 @@ def register():
     blend_officina.register()
     blend_detail.register()
     blend_compose.register()
+    study_offer.register()
     blend_lease.register()
     project_files.register()
     file_states.register()
@@ -89,6 +90,7 @@ def unregister():
     file_states.unregister()
     project_files.unregister()
     blend_lease.unregister()
+    study_offer.unregister()
     blend_compose.unregister()
     blend_detail.unregister()
     blend_officina.unregister()

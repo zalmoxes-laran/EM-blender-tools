@@ -66,6 +66,16 @@ CAPABILITIES: List[str] = [
 #: field laptop), and a room on StratiGraph Server (P4.4's client).
 TRANSPORT: List[str] = ["direct", "lan", "cloud"]
 
+#: The wire types this host RECEIVES from a peer on the sidecar (EMT-F, E.D. 23
+#: Dec 2026). Declared so EMStudio can tell a Blender that receives studies
+#: (``study_offer``) from an older one, which answers an unknown type with
+#: silence — and say «this EM Tools does not receive studies yet: update it»
+#: instead of waiting.
+RECEIVES: List[str] = [
+    "select", "op", "op_result", "denied", "request_snapshot", "request_save",
+    "command", "client_info", "study_offer",
+]
+
 #: How what it writes is attributed: a DERIVATION. A materialised proxy comes out
 #: of the graph plus this tool, and that is a `crmdig:D7` with inputs — never an
 #: acquisition (nothing entered the study) and never unattributed.
@@ -138,7 +148,8 @@ def descriptor(*, accepts_commands: bool = False,
     the scene (CMD1) and this module stays free of Blender.
     """
     vendor: Dict[str, Any] = {"addon_version": addon_version(),
-                              "accepts_commands": bool(accepts_commands)}
+                              "accepts_commands": bool(accepts_commands),
+                              "receives": list(RECEIVES)}
     if extra:
         vendor.update(extra)
     return {

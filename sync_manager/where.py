@@ -280,9 +280,18 @@ def zones(s: Dict[str, Any]) -> Dict[str, Any]:
     elif declared == PLACE_ROOM and place == PLACE_HERE and s.get("declared_room"):
         msg.update(text=f"Last time this file worked in the room {s['declared_room']}",
                    op="em.room_reconnect", op_text="Reconnect")
+    elif place == PLACE_EMSTUDIO and int(s.get("clients") or 0) \
+            and s.get("study_loaded") is False:
+        # EMT-F (E.D., 23 Dec 2026) · in «With an app» EMStudio leads: the
+        # study is opened there, and arrives here
+        msg.update(icon="TIME", text="Waiting for EMStudio: open a study there "
+                                     "and it arrives here", show=True)
     elif place == PLACE_EMSTUDIO and s.get("same_document") is False:
         msg.update(icon="INFO", text="≠ EMStudio has another document open: a node id "
                                      "from there will not be found here")
+    elif place == PLACE_EMSTUDIO and s.get("offer_line"):
+        # EMT-F · the study EMStudio offered, accepted: its name and numbers
+        msg.update(icon="IMPORT", text=str(s["offer_line"]), show=True)
     elif s.get("transition") and not quiet(str(s["transition"])):
         msg.update(text=str(s["transition"]))
     elif s.get("signin_line") and place != PLACE_ROOM:
@@ -383,7 +392,13 @@ def chip(s: Dict[str, Any], z: Optional[Dict[str, Any]] = None) -> Dict[str, Any
                   "op_props": dict(st.get("op_props") or {}),
                   "alert": bool(st.get("alert"))}
     tip.append("Click: where you work (the same menu as EM ▸ Mode)")
-    return {"icon": icon, "text": text, "dot": dot, "tip": tip, "action": action}
+    # EMT-F · a sentence to be READ under the chip, with no gesture: waiting
+    # for EMStudio's study, or the study it sent and its numbers
+    line = None
+    if action is None and msg.get("show") and msg.get("text"):
+        line = {"icon": msg.get("icon") or "INFO", "text": str(msg["text"])}
+    return {"icon": icon, "text": text, "dot": dot, "tip": tip, "action": action,
+            "line": line}
 
 
 # ── Blender ─────────────────────────────────────────────────────────────────
@@ -446,6 +461,15 @@ def read_state(context) -> Dict[str, Any]:  # pragma: no cover — bpy
                                and not ops._preferenza("materialise_on_adopt", False))
     if mode == ops.MODE_SIDECAR:
         s["clients"] = ops.client_count()
+        # EMT-F · is there a study here, and did one come from EMStudio?
+        try:
+            s["study_loaded"] = bool(ops.is_graph_available(context)[0])
+        except Exception:  # noqa: BLE001
+            s["study_loaded"] = False
+        from . import study_offer
+        last = study_offer.LAST
+        if last.get("accepted") and s["study_loaded"]:
+            s["offer_line"] = study_offer.offer_line(last)
         al = ops.disallineamento(context)
         declared_peer = bool(ops.dichiarazione_del_pari())
         s["same_document"] = (True if al.get("allineati") and declared_peer else

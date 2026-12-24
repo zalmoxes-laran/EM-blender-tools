@@ -116,6 +116,13 @@ class EM_PT_ws_model_workshop(bpy.types.Panel):
 
     def draw(self, context):
         _subtitle(self.layout, "The source-based representation model")
+        # EMT-F · the models of the open study (one EMStudio sent, or any):
+        # those on this disk come into the scene; nothing is downloaded
+        try:
+            from .sync_manager.study_offer import draw_models
+            draw_models(self.layout, context)
+        except Exception as exc:  # noqa: BLE001 — a box never breaks the panel
+            self.layout.label(text=f"Models unavailable: {exc}"[:80], icon="ERROR")
 
 
 class EM_PT_ws_refinement(bpy.types.Panel):
