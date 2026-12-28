@@ -379,3 +379,12 @@ def test_a_tile_with_ktx2_textures_keeps_its_shape(tmp_path):
     assert js["materials"] == [{"pbrMetallicRoughness": {"roughnessFactor": 1}}, {"emissiveTexture": {"index": 1}}]
     path.write_text("{}")
     assert ghost.without_ktx2(str(path)) == (str(path), False)
+
+
+def test_another_packaging_follows_the_model_it_derives_from():
+    g = graph()
+    res(g, "t3", "tiles, archive", url="RB/t3.3tz", media_type=ghost.MEDIA_3TZ)
+    g.add_edge("t3>t2", "t3", "t2", "dtc_derived_from")          # t2 has a mesh beside it
+    plan = materialise.plan(g)
+    assert "t3" not in {r["resource_id"] for r in plan["resident"]}
+    assert {r["resource_id"] for r in plan["tilesets_left"]} == {"t2", "t3"}

@@ -181,8 +181,12 @@ def choose(graph: Any, summary: Dict[str, Any]) -> Dict[str, Any]:
     edges = getattr(graph, "edges", None) or []
     container: Dict[str, str] = {}
     members: Dict[str, List[str]] = {}
+    hatted, parent = {}, {}
     for e in edges:
-        if e.edge_type == "has_linked_resource":
+        if e.edge_type == "dtc_derived_from":
+            parent.setdefault(e.edge_source, e.edge_target)
+        elif e.edge_type == "has_linked_resource":
+            hatted.setdefault(e.edge_target, e.edge_source)
             hat = graph.find_node_by_id(e.edge_source)
             if getattr(hat, "node_type", "") == "RepresentationModelNodeGroup":
                 container.setdefault(e.edge_target, e.edge_source)
@@ -196,6 +200,15 @@ def choose(graph: Any, summary: Dict[str, Any]) -> Dict[str, Any]:
             asset = asset_of(graph, r["resource_id"])
         except Exception:  # noqa: BLE001 — a fork in the revisions: itself
             asset = r["resource_id"]
+        if is_tileset(data_of(r)):
+            # a packaging of a tileset, with no model of its own, is the one it
+            # derives from (Templu Mare: TempluMare.3tz from TempluMare/)
+            seen = set()
+            while asset not in hatted and asset in parent and asset not in seen:
+                seen.add(asset)
+                asset = asset_of(graph, parent[asset])
+            if seen:
+                return container.get(asset) or hatted.get(asset, asset)
         return container.get(asset, asset)
 
     keyed = [(key_of(r), r, data_of(r)) for r in rows]
