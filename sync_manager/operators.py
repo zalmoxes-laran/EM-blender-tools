@@ -2026,7 +2026,10 @@ def _adopt_snapshot(doc: dict, context) -> str:
         if ok and bool(_preferenza("materialise_on_adopt", False)):
             try:
                 from .materialise import materialise, summarise
-                note += " · geometry: " + summarise(materialise(graph))
+                from .room_counts import scene_rows, sums
+                count = sums([r for r in scene_rows(context, graph) if not r["asset"]])
+                note += f" · {count['line']} · geometry: " + (
+                    count["refusal"] or summarise(materialise(graph)))
             except Exception as exc:  # noqa: BLE001 — said, never fatal
                 note += f" · geometry not materialised: {exc}"
         return note

@@ -22,8 +22,12 @@ install` is somebody else's afternoon.
 
 from __future__ import annotations
 
+import errno
 import hashlib
+import http.client
 import json
+import os
+import shutil
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -276,6 +280,9 @@ def asset_url(ref: str) -> str:
 def get_asset(ref: str, timeout: float = 60.0) -> Tuple[bytes, str]:
     """Fetch a stored asset; returns `(bytes, media_type)`, digest verified.
 
+    The whole asset in memory: for the small ones (a list of files, a tile). A
+    model goes to the disk as it comes: :func:`download_asset`.
+
     Verified on arrival for the same reason the upload is: a content address you
     do not check is just a URL with a long name.
     """
@@ -293,6 +300,145 @@ def get_asset(ref: str, timeout: float = 60.0) -> Tuple[bytes, str]:
         raise RoomError(f"the asset {ref} does not hash to its own reference — "
                         f"do not use these bytes")
     return data, media
+
+
+#: what a download never eats: the disk keeps at least this much free
+RESERVE = 10 ** 9
+_BLOCK = 1 << 20
+
+#: digest → size, as the node said it (the bytes of a digest never change)
+_SIZES: Dict[str, int] = {}
+
+
+class NoSpace(RoomError):
+    """The disk does not hold this file: nothing of it was written."""
+
+
+def disk_free(path: str) -> int:
+    """The free bytes of the disk where `path` is, or will be."""
+    folder = os.path.abspath(path or ".")
+    while not os.path.isdir(folder) and os.path.dirname(folder) != folder:
+        folder = os.path.dirname(folder)
+    return shutil.disk_usage(folder).free
+
+
+def asset_size(ref: str, timeout: float = 20.0) -> Optional[int]:
+    """The size of a stored asset (`HEAD`), remembered. None when the node does
+    not say it; a node that does not answer at all RAISES."""
+    if ref not in _SIZES:
+        request = urllib.request.Request(asset_url(ref), method="HEAD",
+                                         headers=_auth_headers())
+        try:
+            with _urlopen(request, timeout=timeout) as response:
+                said = str(response.headers.get("Content-Length") or "")
+        except urllib.error.HTTPError:
+            return None
+        except (urllib.error.URLError, http.client.HTTPException, OSError) as exc:
+            raise RoomError(f"could not reach the room: {exc}") from exc
+        if not said.isdigit():
+            return None
+        _SIZES[ref] = int(said)
+    return _SIZES[ref]
+
+
+def file_id(path: str) -> str:
+    """`sha256:<hex>` of a file, read by blocks."""
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for block in iter(lambda: fh.read(_BLOCK), b""):
+            h.update(block)
+    return f"sha256:{h.hexdigest()}"
+
+
+def part_path(ref: str, dest: str) -> str:
+    """Where the bytes of a download wait until they are whole: beside `dest`,
+    `.part-<hex>`. Not `<hex>.glb.part`: the resolver takes every
+    `<hex>.<anything>` of the cache for the file itself."""
+    return os.path.join(os.path.dirname(dest), f".part-{ref.split(':')[-1]}")
+
+
+def _size_of(path: str) -> int:
+    try:
+        return os.path.getsize(path)
+    except OSError:
+        return 0
+
+
+def _drop(path: str) -> None:
+    try:
+        os.remove(path)
+    except FileNotFoundError:
+        pass
+
+
+def download_asset(ref: str, dest: str, timeout: float = 600.0,
+                   attempts: int = 4) -> Tuple[str, str]:
+    """A stored asset into the file `dest`, block by block; returns
+    `(dest, media_type)`.
+
+    The bytes wait in :func:`part_path`. A connection that falls goes on from
+    there (HTTP `Range`), in this call or at the next one; a node that ignores
+    `Range` answers 200, and the file starts again. The digest is verified on
+    the WHOLE file at the end, and only then does it take its name. A file the
+    disk does not hold (:data:`RESERVE` kept free) is refused before writing.
+    ``timeout`` is long: the node reads a big file whole before its first byte.
+    """
+    part, media = part_path(ref, dest), ""
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    older = _size_of(part) > 0               # bytes of another time, not checked yet
+    while True:
+        have = _size_of(part)
+        request = urllib.request.Request(asset_url(ref), method="GET", headers={
+            **_auth_headers(), **({"Range": f"bytes={have}-"} if have else {})})
+        try:
+            with _urlopen(request, timeout=timeout) as response:
+                media = response.headers.get("Content-Type") or "application/octet-stream"
+                span = str(response.headers.get("Content-Range") or "")
+                goes_on = bool(have) and response.status == 206 \
+                    and span.startswith(f"bytes {have}-")
+                if response.status == 206 and not goes_on:
+                    raise RoomError(f"the room answered {ref} with other bytes than asked ({span})")
+                start = have if goes_on else 0
+                said = str(response.headers.get("Content-Length") or "")
+                total = start + int(said) if said.isdigit() else None
+                # what restarts from zero gives its old bytes back
+                room_left = disk_free(dest) + (have - start) - RESERVE
+                if total is not None and total - start > room_left:
+                    raise NoSpace(f"not enough space on the disk: {(total - start) / 1e9:.2f} GB to "
+                                  f"write, {disk_free(dest) / 1e9:.2f} GB free "
+                                  f"({RESERVE / 1e9:.0f} GB are kept free)")
+                with open(part, "ab" if goes_on else "wb") as fh:
+                    for block in iter(lambda: response.read(_BLOCK), b""):
+                        fh.write(block)
+            if total is not None and _size_of(part) < total:
+                raise ConnectionError(f"{_size_of(part)} of {total} bytes arrived")
+        except urllib.error.HTTPError as exc:
+            if not (exc.code == 416 and have):
+                raise _no_asset(exc, ref) from exc
+            # nothing after `have`: the part is whole, or it is not this file
+        except RoomError:
+            raise
+        except (urllib.error.URLError, http.client.HTTPException, OSError) as exc:
+            if getattr(exc, "errno", None) in (errno.ENOSPC, errno.EDQUOT):
+                _drop(part)
+                raise NoSpace("the disk filled up during the download: what had "
+                              "arrived of this file was removed") from exc
+            attempts -= 1
+            now = _size_of(part)
+            if attempts > 0 and now > have:
+                continue                     # it moved: go on from there
+            raise RoomError(
+                (f"the download stopped at {now / 1e6:.1f} MB ({exc}): the next one "
+                 f"goes on from there") if now else
+                f"could not reach the room: {getattr(exc, 'reason', exc)}") from exc
+        if file_id(part) == ref:
+            os.replace(part, dest)
+            return dest, media
+        _drop(part)
+        if not older:
+            raise RoomError(f"the asset {ref} does not hash to its own reference — "
+                            f"do not use these bytes")
+        older = False                        # the old part was wrong: once more, from zero
 
 
 def _no_asset(exc: urllib.error.HTTPError, ref: str) -> RoomError:

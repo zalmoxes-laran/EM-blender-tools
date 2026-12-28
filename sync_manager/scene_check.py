@@ -268,10 +268,12 @@ def ensure_room(context) -> tuple:  # pragma: no cover — bpy
 def check_scene(context, graph, *, download: bool,
                 materialise_fn: Optional[Callable[..., Dict[str, Any]]] = None,
                 fetch_fn: Optional[Callable[[str], Any]] = None,
-                no_room: str = ""
+                no_room: str = "", amount: str = "ALL"
                 ) -> Dict[str, Any]:  # pragma: no cover — bpy
     """Read the scene, decide, mark, and (if asked and in a room) download.
-    `no_room` is why nothing could be downloaded (V1), said in the sentences."""
+    `no_room` is why nothing could be downloaded (V1), said in the sentences.
+    MICRO EMT-I · the sums come first (`room_counts`): what the disk does not
+    hold is not begun, and the smaller `amount` it would hold is said."""
     from .materialise import materialise, plan
 
     summary = plan(graph)
@@ -281,6 +283,20 @@ def check_scene(context, graph, *, download: bool,
     kept = keep_resident_from_before(summary, scene_objects(context, graph))
     # A3 · an asset with versions is checked MESH BY MESH against its library
     # (asset_versions): its rows leave the per-object classification below
+    from . import operators as ops
+    from . import room_counts
+    count = None
+    try:
+        rows = room_counts.scene_rows(context, graph, summary)
+        if ops.current_session(context).seated:
+            room_counts.remember(context, rows)
+        if download:
+            count = room_counts.sums(rows, amount)
+    except Exception as exc:  # noqa: BLE001 — each file still asks the disk by itself
+        print(f"[counts] not counted: {exc}")
+    if count and count["refusal"]:
+        download, no_room = False, count["refusal"]
+    only = count["wanted"] if count else None
     versioned = [r for r in summary.get("resident") or [] if r.get("asset_id")]
     libraries = None
     if versioned:
@@ -288,18 +304,21 @@ def check_scene(context, graph, *, download: bool,
         from . import room as room_cfg
         libraries = asset_versions.check_libraries(
             graph, room=room_cfg.room().get("room_id"), download=download,
-            fetch=fetch_fn, summary=summary)
+            fetch=fetch_fn, summary=summary, only=only)
         summary = {**summary, "resident": [r for r in summary["resident"]
                                            if not r.get("asset_id")]}
     report = classify_scene(summary, scene_objects(context, graph))
     report["libraries"] = libraries
     report["rm"] = count_rms(context, graph)
     report["no_room"] = no_room
+    report["count"] = count
     mark_only_here(report["only_here"])
     if download and report["missing"]:
-        fetched = (materialise_fn or materialise)(graph, records=report["missing"])
+        asked = [r for r in report["missing"] if only is None or _digest(r.get("checksum")) in only]
+        fetched = (materialise_fn or materialise)(graph, records=asked)
         report["downloaded"] = len(fetched["materialised"]) + len(fetched["reused"])
-        skipped = fetched["skipped"] + fetched["failed"]
+        skipped = fetched["skipped"] + fetched["failed"] + [
+            {"reason": "left in the room: you asked for less"}] * (len(report["missing"]) - len(asked))
         report["not_downloaded"] = len(skipped)
         report["why_not"] = "; ".join(sorted({r["reason"] for r in skipped}))[:120]
         report["fetch"] = fetched
@@ -323,10 +342,13 @@ def check_scene(context, graph, *, download: bool,
         lines.append(file_states.sentence(file_states.resolve_active(context, graph)))
     except Exception as exc:  # noqa: BLE001 — the check stands without it
         lines.append(f"Files: not resolved ({exc})")
+    if count:
+        lines.insert(0, count["line"])
     if libraries is not None:
         from . import asset_versions
         lines = asset_versions.sentences(libraries) + lines
     ULTIMA_VERIFICA.update({"sentences": lines,
+                            "no_space": (count or {}).get("refusal") or "",
                             "only_here": list(report["only_here"]),
                             "changed": [r.get("name") for r in report["changed"]]})
     for line in ULTIMA_VERIFICA["sentences"]:
@@ -382,6 +404,7 @@ def _made_proxy(name: str) -> bool:  # pragma: no cover — bpy
 
 def _operator_classes():  # pragma: no cover — bpy
     import bpy  # type: ignore
+    from .room_counts import AMOUNTS
 
     class EM_PG_sync_row(bpy.types.PropertyGroup):
         """P2 · one model the scene could send: ticked = it goes."""
@@ -418,6 +441,12 @@ def _operator_classes():  # pragma: no cover — bpy
                    ("NONE", "Nothing", "Only check and download")),
             default="NONE",
             description="Without the dialog, nothing is sent unless you say so")
+        amount: bpy.props.EnumProperty(  # type: ignore
+            name="Download", items=AMOUNTS, default="ALL",
+            description="How much to download: less, when the disk does not hold everything")
+        counted: bpy.props.BoolProperty(  # type: ignore
+            default=False, options={"HIDDEN", "SKIP_SAVE"},
+            description="The sums were shown and accepted")
 
         def _graph(self, context):
             from ..functions import is_graph_available
@@ -442,7 +471,10 @@ def _operator_classes():  # pragma: no cover — bpy
                     print(f"[sync] the proxies were not migrated: {exc}")
             report = check_scene(context, graph,
                                  download=bool(self.download and joined),
-                                 no_room=why)
+                                 no_room=why, amount=self.amount)
+            refused = (report.get("count") or {}).get("refusal")
+            if refused:
+                self.report({"WARNING"}, f"Nothing downloaded: {refused}")
             if why:
                 ULTIMA_VERIFICA["no_room"] = why
             if moved["migrated"]:
@@ -496,10 +528,34 @@ def _operator_classes():  # pragma: no cover — bpy
                     ULTIMA_VERIFICA["no_room"] = why
             return graph
 
+        def _count(self, context, graph):
+            """MICRO EMT-I · the sums before anything comes: is there
+            something to download, and does the disk hold it?"""
+            from . import operators as ops
+            from . import room_counts
+            self._sums = None
+            if not ops.current_session(context).joined:
+                return False
+            try:
+                s = room_counts.sums(room_counts.scene_rows(context, graph))
+            except Exception as exc:  # noqa: BLE001 — the check counts again, and says it
+                print(f"[counts] not counted: {exc}")
+                return False
+            if not s["files"]:
+                return False
+            if s["refusal"] and s["propose"]:
+                self.amount = s["propose"]
+            self._sums = s
+            return True
+
         def invoke(self, context, event):
             graph = self._graph_or_say(context)
             if graph is None:
                 return {"CANCELLED"}
+            self.amount = self.amount if self.counted else "ALL"
+            if self.download and not self.counted and self._count(context, graph):
+                return context.window_manager.invoke_props_dialog(
+                    self, width=560, title="Sync the scene", confirm_text="Download")
             try:
                 _report, groups = self._check(context, graph)
             except Exception as exc:  # noqa: BLE001 — the reason is the user's
@@ -516,10 +572,17 @@ def _operator_classes():  # pragma: no cover — bpy
 
         def draw(self, context):
             layout = self.layout
+            if getattr(self, "_sums", None):
+                from .room_counts import draw_sums
+                draw_sums(layout, self._sums)
+                layout.prop(self, "amount")
+                return
             layout.label(text=ULTIMA_VERIFICA.get("counts") or "", icon="VIEWZOOM")
             # V3 · where «Materialise geometry» went: said where it is done
-            layout.label(text="The proxies and models missing here were downloaded "
-                              "from the room.", icon="IMPORT")
+            layout.label(text="Nothing downloaded: the disk does not hold it (see the Log)."
+                         if ULTIMA_VERIFICA.get("no_space") else
+                         "The proxies and models missing here were downloaded from the room.",
+                         icon="ERROR" if ULTIMA_VERIFICA.get("no_space") else "IMPORT")
             rows = context.window_manager.em_sync_rows
             from .scene_sync import human_size
             layout.label(text="Linked to the graph, not yet in the room as they are here:")
@@ -536,6 +599,11 @@ def _operator_classes():  # pragma: no cover — bpy
 
         def execute(self, context):
             from . import scene_sync
+            if getattr(self, "_sums", None):
+                # the sums were accepted: the download, then the models to send
+                self._sums = None
+                bpy.ops.em.scene_check("INVOKE_DEFAULT", counted=True, amount=self.amount)
+                return {"FINISHED"}
             graph = (self._graph(context) if self.send == "ASK"
                      else self._graph_or_say(context))
             if graph is None:

@@ -472,6 +472,25 @@ def models_plan(context, graph=None, emjson_path: str = "") -> Dict[str, Any]:  
     return classify_models(plan, cache_bases=bases)
 
 
+def models_sums(models: Dict[str, Any]) -> Dict[str, Any]:  # pragma: no cover — bpy
+    """MICRO EMT-I · the sums of the study's models: here, and in the room."""
+    from . import room_counts
+    rows, seen = [], set()
+    for it in models["on_disk"]:
+        path = it.get("file") or ""
+        if path not in seen and os.path.isfile(path):
+            seen.add(path)
+            rows.append({"sha": path, "size": os.path.getsize(path), "asset": "", "kind": "model",
+                         "where": "disk"})
+    for it in models["only_in_room"]:
+        for f in (it.get("source") or {}).get("fetch") or []:
+            sha = "sha256:" + str(f.get("sha256") or "").split(":")[-1].lower()
+            if sha not in seen:
+                seen.add(sha)
+                rows.append({"sha": sha, "size": None, "asset": "", "kind": "model", "where": ""})
+    return room_counts.sums(rows, what="The models of this study")
+
+
 def bring_models(context, items: List[Dict[str, Any]]) -> Dict[str, Any]:  # pragma: no cover — bpy
     """The models ON DISK into the scene: one object per model, named as the
     model, in a collection named as its container, with the graph's tags —
@@ -604,6 +623,16 @@ def _operator_classes():  # pragma: no cover — bpy
             except Exception as exc:  # noqa: BLE001
                 self.report({"ERROR"}, str(exc))
                 return {"CANCELLED"}
+            # MICRO EMT-I · the sums first (this gesture downloads nothing:
+            # what is only in the room comes with Files or Sync)
+            try:
+                sums = models_sums(models)
+                self.report({"INFO"}, sums["line"])
+                if sums["files"]:
+                    self.report({"INFO"}, "Nothing is downloaded here: «Sync the scene…» or «Download» "
+                                          "in Files brings what is only in the room")
+            except Exception as exc:  # noqa: BLE001 — the models here come all the same
+                print(f"[counts] not counted: {exc}")
             got = bring_models(context, models["on_disk"])
             for line in got["failed"][:6]:
                 self.report({"WARNING"}, line)

@@ -19,8 +19,9 @@ def test_every_call_to_a_node_goes_through_it():
     """The bare stdlib call survives only as the fallback of a module loaded by
     path, outside the package (the suite). X1 · a call that carries an access
     goes through `access.urlopen`, which renews it and sends through `trust`."""
-    for name in ("room.py", "servers.py", "scene_package.py", "file_states.py",
-                 "handoff.py"):
+    # EMT-I · `file_states` calls no node by itself any more (`room.download_asset`)
+    assert "urllib.request" not in (_REPO / "sync_manager" / "file_states.py").read_text(encoding="utf-8")
+    for name in ("room.py", "servers.py", "scene_package.py", "handoff.py"):
         source = (_REPO / "sync_manager" / name).read_text(encoding="utf-8")
         assert ("from s3dgraphy.room_import.trust import" in source
                 or "from s3dgraphy.room_import.access import" in source), name

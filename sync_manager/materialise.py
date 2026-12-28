@@ -25,7 +25,8 @@ Three rules, and each is a line somebody could have crossed:
   answers 403 to a viewer. That is not an error to raise through the operator: it
   is one row skipped with a reason, the rest of the batch materialised, and a
   scene that is whole either way;
-* **content-addressed, so re-running is free.** An object already carrying a
+* **content-addressed, so re-running is free.** What is downloaded stays in the
+  cache under its digest (MICRO EMT-I), and an object already carrying a
   digest is that digest's object. Nothing is re-downloaded and nothing is
   duplicated — the same reason the store deduplicates on the way up.
 
@@ -36,7 +37,9 @@ the rest of the module is plain Python.
 
 from __future__ import annotations
 
+import contextlib
 import os
+import shutil
 import tempfile
 from typing import Any, Callable, Dict, List, Optional
 
@@ -234,9 +237,51 @@ def _full(digest: Any) -> str:
     return f"sha256:{bare.lower()}" if bare else ""
 
 
-def _default_fetch(checksum: str):
-    from . import room as room_cfg
-    return room_cfg.get_asset(checksum)
+def _default_fetch(checksum: str, ext: str = ""):
+    """MICRO EMT-I · `(path, media type)`: the file in the cache, downloaded
+    into it the first time. It stays there: a scene closed without saving
+    finds it again."""
+    from .asset_versions import bring_file
+    path, media, came = bring_file(checksum, ext)
+    said = _SUFFIX_BY_MEDIA.get(media.split(";")[0].strip().lower())
+    if came and said and not path.lower().endswith(said):
+        # the room knows what it is better than the record did: the name in
+        # the cache is what the next import will go by
+        named = os.path.splitext(path)[0] + said
+        os.replace(path, named)
+        path = named
+    return path, media
+
+
+#: what the importers dispatch on, read off a file that has its own name
+_IMPORTABLE = tuple(_SUFFIX_BY_MEDIA.values()) + (
+    ".fbx", ".dae", ".usd", ".usda", ".usdc", ".usdz")
+
+
+@contextlib.contextmanager
+def importable(data: Any, suffix: str):
+    """The path to hand to an importer. `data` is bytes (written aside, and
+    removed after) or the path of a file that stays where it is; a file whose
+    name does not say what it is (`<hex>` in the cache) is copied aside under
+    `suffix`."""
+    if not isinstance(data, (bytes, bytearray)) \
+            and os.path.splitext(data)[1].lower() in _IMPORTABLE:
+        yield data
+        return
+    handle, path = tempfile.mkstemp(suffix=suffix)
+    try:
+        with os.fdopen(handle, "wb") as out:
+            if isinstance(data, (bytes, bytearray)):
+                out.write(data)
+            else:
+                with open(data, "rb") as held:
+                    shutil.copyfileobj(held, out)
+        yield path
+    finally:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass                            # a temp file that stays is not a failure
 
 
 def _default_importer(path: str):
@@ -314,11 +359,13 @@ def materialise(graph: Any, *,
     ``failed``       everything else, with the sentence the room gave
     ``elsewhere``    the count of geometry that is NOT in the store (reference)
 
+    `fetch(checksum)` gives `(bytes or the path of a file, media type)`; the
+    default keeps the file in the cache (MICRO EMT-I).
+
     `fetch` / `importer` / `objects` exist so this can be measured headless: the
     Blender-only steps are the two boundaries, and the logic between them is
     plain Python.
     """
-    fetch = fetch or _default_fetch
     importer = importer or _default_importer
     summary = plan(graph)
     todo = records if records is not None else summary["resident"]
@@ -360,7 +407,8 @@ def materialise(graph: Any, *,
                                      "object": getattr(hit, "name", str(hit))})
             continue
         try:
-            data, media = fetch(checksum)
+            data, media = (fetch(checksum) if fetch
+                           else _default_fetch(checksum, _suffix_for(record)))
         except Exception as exc:            # noqa: BLE001 — a refusal is a row, not a crash
             status = getattr(exc, "status", None)
             reason = _refusal(status, exc)
@@ -368,23 +416,14 @@ def materialise(graph: Any, *,
             report[bucket].append({**_row(record), "reason": reason})
             continue
 
-        path = None
         try:
             suffix = _suffix_for({**record, "media_type": media or record.get("media_type")})
-            with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as handle:
-                handle.write(data)
-                path = handle.name
-            objects_made = importer(path) or []
+            with importable(data, suffix) as path:
+                objects_made = importer(path) or []
         except Exception as exc:            # noqa: BLE001
             report["failed"].append({**_row(record),
                                      "reason": f"import failed: {exc}"})
             continue
-        finally:
-            if path:
-                try:
-                    os.unlink(path)
-                except OSError:
-                    pass                    # a temp file that stays is not a failure
 
         if not objects_made:
             report["skipped"].append({
@@ -513,6 +552,14 @@ def _operator_classes():
                             "no graph in this session: adopt the room's document first")
                 return {"CANCELLED"}
             try:
+                from . import room_counts
+                # EMT-I · the sums first; the versions are not brought here
+                sums = room_counts.sums([r for r in room_counts.scene_rows(context, graph)
+                                         if not r["asset"]])
+                self.report({"INFO"}, sums["line"])
+                if sums["refusal"]:
+                    self.report({"ERROR"}, f"Nothing downloaded: {sums['refusal']}")
+                    return {"CANCELLED"}
                 report = materialise(graph)
             except Exception as exc:        # noqa: BLE001 — the reason is the user's
                 self.report({"ERROR"}, f"could not materialise: {exc}")

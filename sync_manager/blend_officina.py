@@ -1102,9 +1102,6 @@ def update_object(context, graph, obj, em_folder: str, *, project_folder: str = 
     src = G._source(graph, entry, how="append", em_folder=em_folder, project_folder=project_folder,
                     resolved=res, in_room=in_room)
     if src["how"] == "fetch":
-        if get is None:
-            from . import room as room_cfg
-            get = room_cfg.get_asset
         got = BC.fetch_files(src["fetch"], get)
         if got["failed"]:
             raise RuntimeError("; ".join(got["failed"][:3]))

@@ -90,6 +90,9 @@ def draw_mode_row(layout, context, tools=None) -> None:
     if tools is not None:
         row.separator()
         tools(row)
+    # EMT-I · a .blend of a room: what is here, what is only online
+    from .room_counts import draw_opened
+    draw_opened(layout)
     if c.get("line"):
         # EMT-F · a sentence to read (waiting for EMStudio's study, or the
         # study it sent): no gesture, so not an action row

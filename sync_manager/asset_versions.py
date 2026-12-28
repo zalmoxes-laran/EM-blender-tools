@@ -118,6 +118,58 @@ def keep_sent(digest: Any, *, path: str = "", data: Optional[bytes] = None,
         return ""
 
 
+def cache_dirs(project_root: Optional[str] = None) -> List[str]:  # pragma: no cover — bpy
+    """The caches a file is looked for in, by its digest: beside the .blend
+    (where EM Tools writes) and the project's `.em_cache` (EMStudio's, read
+    only here). The ones the resolver is given (`file_states`)."""
+    cache = os.path.join(cache_folder(), CACHE_DIR)
+    return [d for d in (cache, os.path.join(cache, "files"),
+                        os.path.join(project_root, ".em_cache") if project_root else "")
+            if d and os.path.isdir(d)]
+
+
+def file_here(digest: Any) -> str:  # pragma: no cover — bpy
+    """MICRO EMT-I · the file with these bytes on this computer: in the caches,
+    or where the last check of Files found it. "" when there is none. By name
+    or by that check: who USES the bytes verifies them (:func:`bring_file`)."""
+    from s3dgraphy.resources.locate import in_cache
+    from . import file_states
+    full = _digest(digest)
+    if not full:
+        return ""
+    try:
+        root = file_states.project_root(_bpy().context)
+    except Exception:  # noqa: BLE001 — no project: the cache beside the .blend
+        root = None
+    hit = in_cache(cache_dirs(root), full[len("sha256:"):])
+    if hit:
+        return hit
+    for r in file_states.ULTIMI.get("results") or []:
+        path = str(r.get("path") or "")
+        if path and _digest(r.get("sha256")) == full and not r.get("changed") \
+                and os.path.isfile(path):
+            return path
+    return ""
+
+
+def bring_file(digest: Any, ext: str = "") -> tuple:  # pragma: no cover — bpy
+    """MICRO EMT-I · the file with these bytes, from this computer or, once,
+    from the room into the cache (`em_cache/files/<hh>/<hex><ext>`), where it
+    STAYS: closing without saving costs no second download. → `(path, media
+    type ("" when it was here), did it come from the room)`."""
+    from . import room as room_cfg
+    full = _digest(digest)
+    files = os.path.join(cache_folder(), CACHE_DIR, "files")
+    dest = os.path.join(cache_folder(), *sent_relpath(full, ext).split("/"))
+    hit = file_here(full)
+    if hit:
+        if room_cfg.file_id(hit) == full:
+            return hit, "", False
+        if hit.startswith(os.path.join(files, "")):
+            dest = hit                       # a broken copy of ours: replaced
+    return (*room_cfg.download_asset(full, dest), True)
+
+
 def mesh_name(base: str, level: str) -> str:
     """The name of a version's mesh inside its asset's library."""
     return f"{base}{SEP}{level}"
@@ -953,10 +1005,20 @@ def _suffix(entry: Dict[str, Any], media: str = "") -> str:
                         "url": entry.get("url"), "name": entry.get("name")})
 
 
+def mesh_versions(graph, asset_id: str) -> List[Dict[str, Any]]:
+    """The versions of an asset that are meshes. EMT-H · a tileset is not a
+    level of a library, and is never fetched whole."""
+    from s3dgraphy import api
+    from .ghost import is_tileset
+    return [v for v in api.versions_of(graph, asset_id)
+            if not is_tileset(getattr(graph.find_node_by_id(v.get("id")), "data", None) or v)]
+
+
 def check_libraries(graph, *, room: Optional[str], download: bool,
                     fetch: Optional[Callable[[str], Any]] = None,
                     importer: Optional[Callable] = None,
-                    summary: Optional[Dict[str, Any]] = None
+                    summary: Optional[Dict[str, Any]] = None,
+                    only: Optional[set] = None
                     ) -> Dict[str, Any]:  # pragma: no cover — bpy
     """A3 · the assets with versions, against their libraries, mesh by mesh.
 
@@ -965,11 +1027,11 @@ def check_libraries(graph, *, room: Optional[str], download: bool,
     plan — here / missing / changed. With ``download`` the missing and changed
     ones are fetched by digest, imported as meshes, and the library rewritten
     around them; the others are NOT fetched. An asset with no object in the
-    scene gets ONE, named after its RM, showing the master's level.
+    scene gets ONE, named after its RM, showing the master's level. ``only``:
+    the digests to download, when not everything (MICRO EMT-I).
     """
-    import tempfile
-
     from s3dgraphy import api
+    from .materialise import importable
 
     bpy = _bpy()
     if fetch is None:
@@ -982,12 +1044,8 @@ def check_libraries(graph, *, room: Optional[str], download: bool,
                               "fetched_levels": [], "per_asset": []}
     reasons = set()
     records = summary.get("resident") or []
-    from .ghost import is_tileset
     for asset_id in versioned_assets(records):
-        # EMT-H · a tileset is not a level of a library, and is never fetched
-        # whole: the asset's meshes only
-        versions = [v for v in api.versions_of(graph, asset_id)
-                    if not is_tileset(getattr(graph.find_node_by_id(v.get("id")), "data", None) or v)]
+        versions = mesh_versions(graph, asset_id)
         if not versions:
             continue
         links = api.inherited_links(graph, asset_id)
@@ -1007,23 +1065,18 @@ def check_libraries(graph, *, room: Optional[str], download: bool,
         frame = holder.matrix_world.copy() if holder is not None else None
         if download:
             for row in plan["fetch"]:
+                if only is not None and _digest(row["checksum"]) not in only:
+                    report["not_fetched"] += 1
+                    reasons.add("left in the room: you asked for less")
+                    continue
                 try:
                     data, media = fetch(row["checksum"])
                 except Exception as exc:  # noqa: BLE001 — a refusal is a row
                     report["not_fetched"] += 1
                     reasons.add(str(exc)[:80])
                     continue
-                handle = tempfile.NamedTemporaryFile(suffix=_suffix(row, media),
-                                                     delete=False)
-                try:
-                    handle.write(data)
-                    handle.close()
-                    mesh = mesh_from_file(handle.name, importer, frame)
-                finally:
-                    try:
-                        os.unlink(handle.name)
-                    except OSError:
-                        pass
+                with importable(data, _suffix(row, media)) as path_here:
+                    mesh = mesh_from_file(path_here, importer, frame)
                 if mesh is None:
                     report["not_fetched"] += 1
                     reasons.add("no importer for these bytes")

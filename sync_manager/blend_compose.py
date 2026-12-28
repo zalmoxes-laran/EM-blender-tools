@@ -166,12 +166,16 @@ def _file_sha(path: str) -> str:
     return h.hexdigest()
 
 
-def fetch_files(fetch: List[Dict[str, Any]], get) -> Dict[str, Any]:
+def fetch_files(fetch: List[Dict[str, Any]], get=None, *, download=None) -> Dict[str, Any]:
     """The files of a plan that come from the ROOM: ``[{sha256, to}]``, each
-    asked by its sha256 (``get("sha256:<hex>") → (bytes, media)``, the room
-    client's ``get_asset``, which checks the digest) and written at ``to``
-    (the project's ``em_cache/files/…``). A file already there with the same
-    sha256 is not asked again. → ``{fetched, kept, failed: [lines]}``."""
+    asked by its sha256 and written at ``to`` (the project's
+    ``em_cache/files/…``). ``download("sha256:<hex>", to)`` is the room
+    client's ``download_asset``, the default: block by block, resumed, its
+    digest checked. ``get("sha256:<hex>") → (bytes, media)`` is for who holds
+    the bytes already. A file already there with the same sha256 is not asked
+    again. → ``{fetched, kept, failed: [lines]}``."""
+    if get is None and download is None:
+        from .room import download_asset as download
     fetched = kept = 0
     failed: List[str] = []
     seen = set()
@@ -187,6 +191,10 @@ def fetch_files(fetch: List[Dict[str, Any]], get) -> Dict[str, Any]:
             kept += 1
             continue
         try:
+            if get is None:
+                download(f"sha256:{hexd}", to)
+                fetched += 1
+                continue
             data, _media = get(f"sha256:{hexd}")
         except Exception as exc:  # noqa: BLE001 — the room's sentence is the reason
             failed.append(f"{os.path.basename(to)}: {exc}")
@@ -196,12 +204,29 @@ def fetch_files(fetch: List[Dict[str, Any]], get) -> Dict[str, Any]:
             failed.append(f"{os.path.basename(to)}: the bytes are not the graph's")
             continue
         os.makedirs(os.path.dirname(to), exist_ok=True)
-        tmp = to + ".part"
+        tmp = os.path.join(os.path.dirname(to), f".part-{hexd}")
         with open(tmp, "wb") as fh:
             fh.write(data)
         os.replace(tmp, to)
         fetched += 1
     return {"fetched": fetched, "kept": kept, "failed": failed}
+
+
+def plan_sums(plan: Dict[str, Any]) -> Dict[str, Any]:  # pragma: no cover — bpy
+    """MICRO EMT-I · the sums of a composition: its files on this disk and
+    the ones it would fetch (`room_counts`)."""
+    from . import room, room_counts
+    fetch = {f["to"]: sha_hex(f.get("sha256")) for f in plan.get("fetch") or [] if f.get("to")}
+    files = {(i.get("source") or {}).get("file") for i in plan.get("items") or []} - {None, ""}
+    rows = []
+    for path in sorted(files | set(fetch)):
+        here = os.path.isfile(path)
+        if here or path in fetch:
+            rows.append({"sha": f"sha256:{fetch[path]}" if path in fetch else path,
+                         "size": os.path.getsize(path) if here else None, "asset": "",
+                         "kind": "model", "where": "disk" if here else ""})
+    out = plan.get("project_folder") or os.path.dirname(plan.get("em_json") or "") or "."
+    return room_counts.sums(rows, what="This composition", free=room.disk_free(out))
 
 
 def graph_out(em_json: str, profile: str) -> str:
@@ -612,6 +637,8 @@ def _operator_classes():  # pragma: no cover — bpy
                     _PLAN_CACHE.update(key=key, plan=graph_plan(
                         context, self.profile, self.how, containers=cont, epochs=eps, models=models,
                         in_room=(self.source == "room")), error="")
+                    if _PLAN_CACHE["plan"].get("fetch"):
+                        _PLAN_CACHE["sums"] = plan_sums(_PLAN_CACHE["plan"])
                 except Exception as exc:  # noqa: BLE001
                     _PLAN_CACHE.update(key=key, plan=None, error=str(exc))
             return _PLAN_CACHE.get("plan"), _PLAN_CACHE.get("error")
@@ -655,6 +682,9 @@ def _operator_classes():  # pragma: no cover — bpy
                 col.label(text=error, icon="ERROR")
             elif plan is not None:
                 col.label(text=plan.get("say_it") or "", icon="INFO" if plan.get("ok") else "ERROR")
+                if _PLAN_CACHE.get("sums"):
+                    from .room_counts import draw_sums
+                    draw_sums(col, _PLAN_CACHE["sums"])
                 for m in (plan.get("missing") or [])[:4]:
                     col.label(text=f"{m.get('name')}: {m.get('say_it')}", icon="BLANK1")
                 tiles = [i for i in plan.get("items") or [] if i.get("kind") == "tileset"]
@@ -672,8 +702,13 @@ def _operator_classes():  # pragma: no cover — bpy
                 self.report({"WARNING"}, plan.get("say_it") or "not a working profile")
                 return {"CANCELLED"}
             if plan.get("fetch"):
-                from . import room as room_cfg
-                got = fetch_files(plan["fetch"], room_cfg.get_asset)
+                sums = _PLAN_CACHE.get("sums") or plan_sums(plan)
+                self.report({"INFO"}, sums["line"])
+                if sums["refusal"]:
+                    self.report({"ERROR"}, f"Nothing downloaded: {sums['refusal']}. Choose fewer "
+                                           f"containers or epochs")
+                    return {"CANCELLED"}
+                got = fetch_files(plan["fetch"])
                 for line in got["failed"][:6]:
                     self.report({"WARNING"}, line)
                 self.report({"INFO"}, f"From the room: {got['fetched']} fetched, {got['kept']} already here")

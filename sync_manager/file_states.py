@@ -20,14 +20,6 @@ import time
 from typing import Any, Callable, Dict, List, Optional
 
 
-def _urlopen(request, timeout=None):
-    """Every call to a node verifies TLS against what this computer trusts
-    (s3Dgraphy's `room_import.trust`: the dev node behind Caddy included),
-    with an access renewed before it runs out and said when it cannot be
-    (`room_import.access`)."""
-    from s3dgraphy.room_import.access import urlopen
-    return urlopen(request, timeout=timeout)
-
 #: the last resolution of the active graph, for the panel (session state)
 ULTIMI: Dict[str, Any] = {"graph_id": "", "results": [], "filter": ""}
 
@@ -72,13 +64,10 @@ def resolve_active(context, graph) -> List[Dict[str, Any]]:  # pragma: no cover 
     """The state of every resource of ``graph``, remembered for the panel."""
     from s3dgraphy import api
     from s3dgraphy.room_import.node import sha256_of_file
-    from .asset_versions import CACHE_DIR, cache_folder
+    from .asset_versions import cache_dirs
     from .bring import base_dirs
-    cache = os.path.join(cache_folder(), CACHE_DIR)
     root = project_root(context)
-    caches = [d for d in (cache, os.path.join(cache, "files"),
-                          os.path.join(root, ".em_cache") if root else "") if d and os.path.isdir(d)]
-    kw = dict(project_root=root, base_dirs=base_dirs(context), cache_dirs=caches,
+    kw = dict(project_root=root, base_dirs=base_dirs(context), cache_dirs=cache_dirs(root),
               on_node=node_probe(), hasher=sha256_of_file)
     try:
         # MICRO-CONSOLIDA-2 · a file here whose sha256 is not the registered
@@ -101,6 +90,11 @@ def resolve_active(context, graph) -> List[Dict[str, Any]]:  # pragma: no cover 
         files_list.fill(context, rows)
     except Exception as exc:  # noqa: BLE001 — the old rows still say something
         ULTIMI["list_error"] = str(exc)
+    try:                                   # EMT-I · here / changed / only online
+        from . import room_counts
+        room_counts.at_opening(context, graph)
+    except Exception as exc:  # noqa: BLE001 — Files says each one anyway
+        print(f"[files] not counted: {exc}")
     return results
 
 
@@ -288,6 +282,8 @@ def _send(where, path, sha256, media_type=""):
 
 def _operator_classes():  # pragma: no cover — bpy
     import bpy  # type: ignore
+    from .ghost import is_tileset
+    from .room_counts import AMOUNTS
 
     def _graph(context):
         from ..functions import is_graph_available
@@ -475,48 +471,86 @@ def _operator_classes():  # pragma: no cover — bpy
         bl_label = "Keep on this computer"
         resource_id: bpy.props.StringProperty(default="")  # type: ignore
 
-        def execute(self, context):
-            import hashlib
-            from . import room as room_cfg
-            from s3dgraphy.room_import.node import asset_url
-            from .asset_versions import cache_folder, sent_relpath
-            import urllib.request
+        amount: bpy.props.EnumProperty(  # type: ignore
+            name="Download", items=AMOUNTS, default="ALL",
+            description="How much to download: less, when the disk does not hold everything")
+
+        def _rows(self, graph):
+            """The files to ask for → ``(rows of Files, tilesets left)``."""
+            rows = [r for r in ULTIMI["results"] if r["state"] == "on_node" and r.get("sha256")
+                    and (not self.resource_id or r["id"] == self.resource_id)]
+            if self.resource_id:
+                return rows, 0
+            # EMT-H · a tileset is taken whole only when its own row asks
+            whole = [r for r in rows if not is_tileset(_data(graph.find_node_by_id(r["id"])))]
+            return whole, len(rows) - len(whole)
+
+        def _sums(self, context, graph):
+            """MICRO EMT-I · the sums of this download: every file of the
+            study but the whole tilesets, or the one asked for."""
+            from . import room_counts
+            asked = {r["id"] for r in self._rows(graph)[0]}
+            models = {r["sha"]: r for r in room_counts.scene_rows(context, graph)}
+            rows, seen = [], set()
+            for r in ULTIMI["results"]:
+                sha, data = r.get("sha256") or "", _data(graph.find_node_by_id(r["id"]))
+                if not sha or sha in seen or not (r["id"] in asked or (
+                        not self.resource_id and r["state"] in ("both", "on_disk")
+                        and not is_tileset(data))):
+                    continue
+                seen.add(sha)
+                known, path = models.get(sha) or {}, r.get("path") or ""
+                rows.append({"sha": sha, "kind": known.get("kind") or "document",
+                             # a version kept as a file: no library is written
+                             "asset": known.get("asset") or "", "library": False,
+                             "where": "" if r["id"] in asked else "disk",
+                             "size": os.path.getsize(path) if os.path.isfile(path)
+                             else data.get("size_bytes")})
+            return room_counts.sums(rows, self.amount,
+                                    "This file" if self.resource_id else "This room")
+
+        def invoke(self, context, event):
             graph = _graph(context)
-            where = room_cfg.room()
-            if graph is None or not where.get("room_id"):
+            if graph is None or not self._rows(graph)[0]:
+                return self.execute(context)
+            self.amount = "ALL"
+            self.said = self._sums(context, graph)
+            if self.said["refusal"] and self.said["propose"]:
+                self.amount = self.said["propose"]
+            return context.window_manager.invoke_props_dialog(
+                self, width=560, title="Download", confirm_text="Download")
+
+        def draw(self, context):
+            from .room_counts import draw_sums
+            draw_sums(self.layout, self.said)
+            if not self.resource_id:
+                self.layout.prop(self, "amount")
+
+        def execute(self, context):
+            from . import room as room_cfg
+            from .asset_versions import bring_file
+            graph = _graph(context)
+            if graph is None or not room_cfg.room().get("room_id"):
                 self.report({"ERROR"}, "not in a room: nothing to keep from")
                 return {"CANCELLED"}
-            token = room_cfg._session.get("token")
-            rows = [r for r in ULTIMI["results"] if r["state"] == "on_node"
-                    and (not self.resource_id or r["id"] == self.resource_id)]
-            if not self.resource_id:
-                # EMT-H · a tileset is taken whole only when its own row asks
-                from .ghost import is_tileset
-                every, rows = rows, [r for r in rows if not is_tileset(
-                    _data(graph.find_node_by_id(r["id"])))]
-                if len(every) > len(rows):
-                    self.report({"INFO"}, f"{len(every) - len(rows)} tileset(s) not downloaded whole: "
-                                          f"«Download» on a tileset's own row takes it")
+            rows, left = self._rows(graph)
+            if left:
+                self.report({"INFO"}, f"{left} tileset(s) not downloaded whole: "
+                                      f"«Download» on a tileset's own row takes it")
+            sums = self._sums(context, graph)
+            self.report({"INFO"}, sums["line"])
+            if sums["refusal"]:
+                self.report({"ERROR"}, f"Nothing downloaded: {sums['refusal']}")
+                return {"CANCELLED"}
             kept = 0
             for r in rows:
-                hexd = (r.get("sha256") or "").split(":")[-1]
-                if not hexd:
+                if sums["wanted"] is not None and r["sha256"] not in sums["wanted"]:
                     continue
-                ext = os.path.splitext(r.get("name") or "")[1][:8]
-                dest = os.path.join(cache_folder(), *sent_relpath(hexd, ext).split("/"))
-                if os.path.exists(dest):
-                    continue
-                req = urllib.request.Request(asset_url(where["base_url"], where["room_id"], hexd),
-                                             headers={"Authorization": f"Bearer {token}"} if token else {})
-                with _urlopen(req, timeout=600) as answer:
-                    data = answer.read()
-                if hashlib.sha256(data).hexdigest() != hexd:
-                    self.report({"WARNING"}, f"{r.get('name')}: the bytes are not the graph's")
-                    continue
-                os.makedirs(os.path.dirname(dest), exist_ok=True)
-                with open(dest, "wb") as fh:
-                    fh.write(data)
-                kept += 1
+                ext = os.path.splitext(r.get("name") or "")[1]
+                try:
+                    kept += bring_file(r["sha256"], ext if ext[1:].isalnum() else "")[2]
+                except Exception as exc:  # noqa: BLE001 — one file never stops the others
+                    self.report({"WARNING"}, f"{r.get('name')}: {exc}")
             resolve_active(context, graph)
             self.report({"INFO"}, f"kept {kept} file(s) on this computer")
             return {"FINISHED"}
@@ -621,16 +655,23 @@ def _check_now():  # pragma: no cover — bpy
             from . import backups, scene_package
             backups._refresh(None)
             scene_package._refresh(None)
-            for window in getattr(context.window_manager, "windows", []):
-                for area in window.screen.areas:
-                    if area.type == "VIEW_3D":
-                        area.tag_redraw()
+        else:
+            # MICRO EMT-I · a room's graph is not in the .blend: what the file
+            # remembers of it says what is here
+            from . import room_counts
+            room_counts.at_opening(context)
+        for window in getattr(context.window_manager, "windows", []):
+            for area in window.screen.areas:
+                if area.type == "VIEW_3D":
+                    area.tag_redraw()
     except Exception as exc:  # noqa: BLE001 — the ↻ is there
         print(f"[files] not checked by itself: {exc}")
     return None
 
 
 def _on_load(_dummy=None):  # pragma: no cover — bpy
+    from .room_counts import OPENED
+    OPENED.clear()
     ULTIMI.update({"graph_id": "", "results": [], "bucket": {}, "moved": []})
     check_soon(1.0)
 
