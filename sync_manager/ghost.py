@@ -1,5 +1,10 @@
 """MICRO EMT-H · the ghost of a Cesium tileset (E.D., 28 Dec 2026, RP1).
 
+MICRO EMT-J (E.D., 28 Dec 2026): for the person it is a «Tileset preview
+(coarsest level)», a model that looks like the others; «ghost» stays in the
+code only (the mark ``em_ghost``, which keeps it out of every export). Its
+heights follow what is declared in EMStudio: see :func:`heights_rule`.
+
 When Blender takes a representation from the room and finds ONLY a 3D Tiles
 tileset, it brings the coarsest level there is — «un ingombro, un fantasma» —
 and nothing else. When there are meshes (levels of detail, or one static mesh)
@@ -52,13 +57,14 @@ PROP_OF = "em_ghost_of"            # the tileset's resource
 PROP_SHA = "em_ghost_sha256"       # the digest that names the tileset (not verified)
 PROP_CHECK = "em_ghost_check"      # what was read, and what could be verified
 
-SAID = "footprint of the tileset, not the model"
-SAID_DETAIL = "tile of the tileset, not the model"
+SAID = "Tileset preview (coarsest level)"
+SAID_DETAIL = "Tileset preview (finer level)"
 PROP_PLAIN = "em_ghost_untextured"
 SAID_PLAIN = "texture in KTX2, which Blender does not read: shape only"
-#: 40 m on Templu Mare: no node of the graph declares the study's vertical datum
-SAID_HEIGHT = "height above the ellipsoid, not converted: it can sit tens of metres off"
-SUFFIX = "·ghost"
+SUFFIX = "·preview"
+
+#: tileset's resource → why its preview was refused, for its card in Files
+REFUSED: Dict[str, str] = {}
 
 #: a tileset whose coarsest level alone weighs more than this is not a
 #: footprint any more (one level only, or tiles of hundreds of MB): it is not
@@ -104,7 +110,7 @@ def is_ghost(obj: Any) -> bool:
 
 
 def refusal(obj: Any) -> str:
-    return (f"{getattr(obj, 'name', '?')} is a ghost ({obj.get(PROP_GHOST) or SAID}): it is never "
+    return (f"{getattr(obj, 'name', '?')} is a tileset preview, not the model: it is never "
             f"exported, sent or registered")
 
 
@@ -301,6 +307,8 @@ class _Store:
         self.transform: Optional[List[float]] = None
         self.frame: Optional[Dict[str, Any]] = None        # `frame_of` its resource
         self.placed: Any = None              # what it was worked out from
+        self.ecef_heights: Any = None        # `ecef_heights_of` its resource
+        self.heights = ""                    # how its heights were read, in words
 
     def _kept(self, path: str) -> str:
         return os.path.join(self.keep, *path.split("/")) if self.keep else ""
@@ -350,12 +358,13 @@ class _Store:
         raise NotImplementedError
 
     def verdict(self) -> str:
-        """What was read and what could be checked, in one sentence."""
+        """What was read, what could be checked, how the heights were read."""
+        heights = f"; {self.heights}" if self.heights else ""
         of = f" of {human(self.whole)}" if self.whole else ""
         said = f"read in part ({human(self.read_bytes)}{of})"
         if self.checked and not self.unchecked:
-            return f"{said}, digest of the whole not verified; {self.checked} file(s) read, each verified"
-        return f"{said}, digest of the file not verified"
+            return f"{said}, digest of the whole not verified; {self.checked} file(s) read, each verified{heights}"
+        return f"{said}, digest of the file not verified{heights}"
 
 
 _LFH = struct.Struct("<4sHHHHHIIIHH")
@@ -652,15 +661,15 @@ def weight(store: _Store, ids: List[str], sample: int = 48) -> int:
 
 
 def lines(objects: Iterable[Any], resource_ids: Iterable[str]) -> List[str]:
-    """What the card in Files says of the ghosts of these resources."""
+    """What the card in Files says of the previews of these resources."""
     ids, out = set(resource_ids), []
     for o in objects:
         if is_ghost(o) and o.get(PROP_OF) in ids:
             text = f"In the scene: {o.get(PROP_GHOST)}"
-            for line in (text, str(o.get(PROP_CHECK) or "")):
+            for line in (text, *str(o.get(PROP_CHECK) or "").split("; ")):
                 if line and line not in out:
                     out.append(line)
-    return out
+    return out or [f"No tileset preview: {REFUSED[i]}" for i in sorted(ids & set(REFUSED))]
 
 
 # ── a texture Blender cannot read ────────────────────────────────────────────
@@ -710,19 +719,93 @@ def is_geocentric(point) -> bool:
     return 6.3e6 < sum(float(v) ** 2 for v in point) ** 0.5 < 6.42e6
 
 
-def scene_projector(values: Dict[str, Any], datum_operation: Optional[str] = None
+NO_PROJ = ("the tileset is in Earth coordinates (EPSG:4978) and this Blender has no PROJ to bring it into "
+           "the scene's")
+GRID = "us_nga_egm08_25.tif"
+HEIGHTS = ("ellipsoidal", "orthometric")
+
+
+def _grid_folders() -> List[str]:
+    """Where PROJ's grids are kept besides the folders PROJ looks in by itself
+    (its own, and the user's, where EMStudio's grid is)."""
+    env = [p for k in ("PROJ_DATA", "PROJ_LIB") for p in (os.environ.get(k) or "").split(os.pathsep) if p]
+    return env + ["/opt/homebrew/share/proj", "/usr/local/share/proj", "/usr/share/proj"]
+
+
+def geoid_undulation(lon: float, lat: float) -> Callable[[float, float], float]:
+    """→ ``f(lon, lat)``: metres of the EGM2008 geoid above the ellipsoid, from
+    the grid on this disk (never the network). The operation is tried at the
+    given point: without its grid PROJ answers infinity, or a «ballpark» that
+    changes nothing (EMStudio's ``em_gis._geoid_op``, the same caution)."""
+    import math
+    import warnings
+    from pyproj import Transformer
+    from pyproj.transformer import TransformerGroup
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")      # «best operation not available»: looked at below
+        ops = [t for t in TransformerGroup("EPSG:4979", "EPSG:4326+3855", always_xy=True).transformers
+               if "ballpark" not in (t.description or "").lower()]
+    for folder in _grid_folders():
+        path = os.path.join(folder, GRID)
+        if os.path.isfile(path):
+            ops.append(f'+proj=pipeline +step +proj=unitconvert +xy_in=deg +xy_out=rad +step +inv '
+                       f'+proj=vgridshift +grids="{path}" +multiplier=1 '
+                       f'+step +proj=unitconvert +xy_in=rad +xy_out=deg')
+    for op in ops:
+        try:
+            op = Transformer.from_pipeline(op) if isinstance(op, str) else op
+            if math.isfinite(op.transform(lon, lat, 0.0)[2]):
+                return lambda x, y, op=op: -op.transform(x, y, 0.0)[2]
+        except Exception:  # noqa: BLE001 — a grid PROJ cannot open
+            continue
+    raise GhostError(f"its heights cannot be converted between ellipsoidal and orthometric: the EGM2008 grid "
+                     f"({GRID}) is not on this computer. Not placed, rather than tens of metres off")
+
+
+def heights_rule(ecef_heights: Any, vertical_reference: Any) -> Tuple[str, str, int]:
+    """→ ``(the tileset's heights, the study's, sign)``: what to add to a
+    height is ``sign`` × the undulation. As EMStudio reads them: the tileset's
+    ``data.ecef_heights`` (not declared = ellipsoidal, the 3D Tiles standard;
+    another word is refused, `em_gis.normalise_ecef_heights`) and the study's
+    ``data.vertical_reference`` (orthometric unless it says ellipsoidal,
+    `georef.ts` ``verticalOf``)."""
+    has = str(ecef_heights or "").strip().lower() or "ellipsoidal"
+    if has not in HEIGHTS:
+        raise GhostError(f"the tileset declares its heights as {ecef_heights!r}: neither «ellipsoidal» nor "
+                         f"«orthometric»")
+    wants = "ellipsoidal" if vertical_reference == "ellipsoidal" else "orthometric"
+    return has, wants, 0 if has == wants else -1 if wants == "orthometric" else 1
+
+
+def ecef_heights_of(graph, resource_id: str, frame_home: Optional[str] = None) -> Any:
+    """``data.ecef_heights`` as EMStudio looks for it (``tilesetEcefHeights``):
+    on the node that says the frame, the asset, the resource, then its model."""
+    from s3dgraphy.resources.versions import asset_of
+    ids = [frame_home, asset_of(graph, resource_id), resource_id]
+    try:
+        from s3dgraphy.resources.alternatives import hats_of
+        ids += hats_of(graph, resource_id)
+    except (ImportError, RuntimeError):
+        pass
+    for i in ids:
+        said = _data(graph.find_node_by_id(i)).get("ecef_heights") if i else None
+        if said:
+            return said
+    return None
+
+
+def scene_projector(values: Dict[str, Any], datum_operation: Optional[str] = None, lift=None
                     ) -> Callable[[float, float, float], Tuple[float, float, float]]:
     """ECEF → the scene: its EPSG, minus the shift, turned by the azimuth
-    (``georef_manager.graph_sync.scene_values``). The height is the one the
-    file declares, no vertical datum conversion. ``datum_operation`` is the
-    graph's (``EPSG:<code>``, GeoPositionNode); absent, PROJ's best."""
+    (``georef_manager.graph_sync.scene_values``). ``lift(lon, lat)`` is added to
+    the height (:func:`heights_rule`). ``datum_operation`` is the graph's
+    (``EPSG:<code>``, GeoPositionNode); absent, PROJ's best."""
     import math
     try:
         from pyproj import CRS, Transformer
         from pyproj.enums import TransformDirection
     except ImportError as exc:
-        raise GhostError("the tileset is in Earth coordinates (EPSG:4978) and this Blender has no PROJ to "
-                         "bring it into the scene's") from exc
+        raise GhostError(NO_PROJ) from exc
     crs = CRS.from_user_input(int(values["epsg"]))
     geodetic = Transformer.from_crs(4978, 4979, always_xy=True)
     shift = [float(values.get(k) or 0.0) for k in ("shift_x", "shift_y", "shift_z")]
@@ -745,7 +828,7 @@ def scene_projector(values: Dict[str, Any], datum_operation: Optional[str] = Non
         e, n = grid(lon, lat)
         e, n = e - shift[0], n - shift[1]
         c, s = math.cos(turn), math.sin(turn)
-        out = (c * e - s * n, s * e + c * n, h - shift[2])
+        out = (c * e - s * n, s * e + c * n, h + (lift(lon, lat) if lift else 0.0) - shift[2])
         if not all(math.isfinite(v) for v in out):
             raise GhostError(f"the tileset is outside the area of EPSG:{values['epsg']}")
         return out
@@ -769,12 +852,17 @@ def local_transform(transform: List[float], centre, project) -> List[float]:
 
 
 def place(store: _Store, values: Dict[str, Any], datum_operation: Optional[str] = None,
-          frame: Optional[Dict[str, Any]] = None) -> None:
+          frame: Optional[Dict[str, Any]] = None, ecef_heights: Any = None,
+          vertical_reference: Any = None) -> None:
     """The root's transform for this scene, when the file's coordinates are the
     Earth's. ``frame`` is the graph's reading of a file written with SHIFTED
     coordinates (`s3dgraphy.geometry.frame`). A tileset in local coordinates
-    stays as it is."""
-    known = json.dumps([values, datum_operation, frame], sort_keys=True, default=str)
+    stays as it is. Earth coordinates: the heights by :func:`heights_rule`; in
+    a shifted file they are the project's already."""
+    if frame and str(frame.get("crs")) == "EPSG:4978":
+        frame = None                         # EMStudio's word for «true Earth coordinates»
+    known = json.dumps([values, datum_operation, frame, ecef_heights, vertical_reference],
+                       sort_keys=True, default=str)
     if store.placed == known:
         return
     D = _detail()
@@ -784,7 +872,7 @@ def place(store: _Store, values: Dict[str, Any], datum_operation: Optional[str] 
     volume = root.get("boundingVolume") or {}
     box = D.volume_aabb(volume, transform)
     centre = [(box[i] + box[i + 3]) / 2 for i in range(3)] if box else D.apply(transform, (0, 0, 0))
-    new = None
+    new, said = None, ""
     if is_geocentric(centre):
         if not values.get("epsg"):
             raise GhostError("the tileset is in Earth coordinates and the scene has no EPSG: set the "
@@ -799,8 +887,34 @@ def place(store: _Store, values: Dict[str, Any], datum_operation: Optional[str] 
                                                      "azimuth: not placed")
             new = list(got["transform"])
         else:
-            new = local_transform(transform, centre, scene_projector(values, datum_operation))
-    store.transform, store.placed = new, known
+            lift, said = _heights(transform, volume, centre, ecef_heights, vertical_reference)
+            new = local_transform(transform, centre, scene_projector(values, datum_operation, lift))
+    store.transform, store.heights, store.placed = new, said, known
+
+
+def _heights(transform, volume, centre, ecef_heights, vertical_reference):
+    """→ ``(lift for scene_projector, the sentence)``."""
+    has, wants, sign = heights_rule(ecef_heights, vertical_reference)
+    said = f"heights: {has}" + ("" if ecef_heights else " (not declared)")
+    if not sign:
+        return None, f"{said}, as the study's"
+    try:
+        from pyproj import Transformer
+    except ImportError as exc:
+        raise GhostError(NO_PROJ) from exc
+    geodetic = Transformer.from_crs(4978, 4979, always_xy=True)
+    lon, lat, _h = geodetic.transform(*centre)
+    undulation = geoid_undulation(lon, lat)
+    by = sign * undulation(lon, lat)
+    said += f" → {wants} (EGM2008, {by:+.1f} m)".replace("-", "−")
+    if not ecef_heights and abs(by) > 2:
+        # `em_gis`'s doubt: RealityScan can write the project's heights as they are
+        from s3dgraphy.geometry.frame import volume_points
+        apply = _detail().apply
+        raw = [geodetic.transform(*apply(transform, p))[2] for p in volume_points(volume, 3)] or [_h]
+        if max(raw) + by < 0 <= _h:
+            said += ", so read it is all under the sea: they may be orthometric, to be declared in EMStudio"
+    return (lambda x, y: sign * undulation(x, y)), said
 
 
 # ── Blender ──────────────────────────────────────────────────────────────────
@@ -834,7 +948,8 @@ def store_for(source: str) -> _Store:  # pragma: no cover — bpy
 
 def _place_here(store: _Store) -> None:  # pragma: no cover — bpy
     """The store in the frame of the open scene: its EPSG and shift, else the
-    active graph's; the datum operation the graph declares."""
+    active graph's; the datum operation and the vertical reference the graph
+    declares."""
     import bpy  # type: ignore
     from ..georef_manager import graph_sync
     from .blend_detail import _graph, _node_data
@@ -844,7 +959,9 @@ def _place_here(store: _Store) -> None:  # pragma: no cover — bpy
     values = graph_sync.scene_values(georef) if georef is not None else {}
     if not values.get("epsg"):
         values = (graph_sync.pull_from_geonode(graph) if node is not None else None) or {}
-    place(store, values, _node_data(node).get("datum_operation") if node is not None else None, store.frame)
+    said = _node_data(node) if node is not None else {}
+    place(store, values, said.get("datum_operation"), store.frame, store.ecef_heights,
+          said.get("vertical_reference"))
 
 
 def mark(obj, resource: str, source: str, check: str, said: str = SAID) -> None:
@@ -852,35 +969,6 @@ def mark(obj, resource: str, source: str, check: str, said: str = SAID) -> None:
     obj[PROP_OF] = resource
     obj[PROP_SHA] = source.split(":", 2)[-1]
     obj[PROP_CHECK] = check
-
-
-def _look(obj) -> None:  # pragma: no cover — bpy
-    """Half transparent, with the tile's own texture: no colour is invented
-    (em_visual_rules has no style for a ghost)."""
-    import bpy  # type: ignore
-    obj.color = (1.0, 1.0, 1.0, 0.5)
-    if obj.type != "MESH":
-        return
-    if not obj.data.materials:
-        obj.data.materials.append(bpy.data.materials.new("tile"))
-    for i, mat in enumerate(obj.data.materials):
-        if mat is None or mat.name.endswith(SUFFIX):
-            continue
-        mat = mat.copy()
-        mat.name = mat.name + SUFFIX
-        mat.diffuse_color = (*mat.diffuse_color[:3], 0.5)
-        if hasattr(mat, "surface_render_method"):
-            mat.surface_render_method = "BLENDED"
-        tree = mat.node_tree
-        out = next((n for n in tree.nodes if n.type == "OUTPUT_MATERIAL"), None) if tree else None
-        if out is not None and out.inputs["Surface"].links:
-            surface = out.inputs["Surface"].links[0].from_socket
-            clear, mix = tree.nodes.new("ShaderNodeBsdfTransparent"), tree.nodes.new("ShaderNodeMixShader")
-            mix.inputs[0].default_value = 0.5
-            tree.links.new(clear.outputs[0], mix.inputs[1])
-            tree.links.new(surface, mix.inputs[2])
-            tree.links.new(mix.outputs[0], out.inputs["Surface"])
-        obj.data.materials[i] = mat
 
 
 def bring(graph, record: Dict[str, Any]) -> Dict[str, Any]:  # pragma: no cover — bpy
@@ -896,7 +984,8 @@ def bring(graph, record: Dict[str, Any]) -> Dict[str, Any]:  # pragma: no cover 
     rid = str(record.get("resource_id") or "")
     if source not in _STORES:
         _STORES[source] = _new_store(source)
-    _STORES[source].frame = frame_of(graph, rid)[0]
+    _STORES[source].frame, home = frame_of(graph, rid)
+    _STORES[source].ecef_heights = ecef_heights_of(graph, rid, home)
     store = store_for(source)
     if record.get("ghost_digests") and not store.digests:
         try:
@@ -923,17 +1012,14 @@ def bring(graph, record: Dict[str, Any]) -> Dict[str, Any]:  # pragma: no cover 
     check = store.verdict()
     if any(bpy.data.objects[n].get(PROP_PLAIN) for v in made.values() for n in v):
         check += "; " + SAID_PLAIN
-    if store.transform and not store.frame:
-        check += "; " + SAID_HEIGHT
     for obj in [bpy.data.objects[n] for v in made.values() for n in v]:
         mark(obj, rid, source, check)
         obj.name = f"{record.get('name') or rid}{SUFFIX}"
-        _look(obj)
         names.append(obj.name)
     if not names:
         raise GhostError("Blender made nothing of the tileset's coarsest tiles")
     if not BD.get_state(context)["kind"]:
         BD.put_state(context, BD.state_of_source(source))     # «More detail here» starts here
-    print(f"[ghost] {record.get('name') or rid}: {SAID} — {len(cut)} tile(s), {check}")
+    print(f"[tileset preview] {record.get('name') or rid}: {SAID} — {len(cut)} tile(s), {check}")
     return {"objects": names, "tiles": len(cut), "read": store.read_bytes - before[0],
             "requests": store.requests - before[1], "whole": store.whole, "check": check}

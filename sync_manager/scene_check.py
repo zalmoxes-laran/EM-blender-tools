@@ -148,7 +148,7 @@ def sentences(report: Dict[str, Any]) -> List[str]:
     # EMT-H · the footprints, said for what they are
     ghosts = _ghosts(report)[0]
     if ghosts:
-        out.append(f"{ghosts} tileset(s) shown as a ghost: the footprint, not the model "
+        out.append(f"{ghosts} tileset preview(s) (coarsest level), not the model "
                    f"(read in part, digest of the file not verified)")
     out.append(f"{len(report['changed'])} changed: the scene holds an older "
                f"version than the graph cites")
@@ -379,7 +379,7 @@ def counts_line(report: Dict[str, Any], at: str = "") -> str:
              f"↗ {len(report.get('external') or [])} references",
              f"◆ {len(report.get('only_here') or [])} only here"]
     if ghosts:
-        parts.insert(1, f"{ghosts} ghost{'s' if ghosts != 1 else ''}")
+        parts.insert(1, f"{ghosts} tileset preview{'s' if ghosts != 1 else ''}")
     return " · ".join(parts) + (f" · checked {at}" if at else "")
 
 

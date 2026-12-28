@@ -423,7 +423,7 @@ def _classes():  # pragma: no cover — bpy
             sub = row.row(align=True)
             sub.alignment = "RIGHT"
             if item.tag:
-                sub.label(text=item.tag)                   # EMT-H · «ghost in the scene»
+                sub.label(text=item.tag)                   # EMT-H · «tileset preview in the scene»
             if item.versions:
                 sub.label(text=item.versions)              # «v3/4»: in use, of how many
             if item.withdraw and _may_write(context):
@@ -1036,8 +1036,8 @@ def show_in_scene(context, graph, res_id: str) -> Dict[str, Any]:  # pragma: no 
     came = [o for o in came if o is not None]
     if report.get("ghosts"):
         # EMT-H · a footprint does not take the place, or the name, of a model
-        return {"kept": [], "said": "it is a tileset: its ghost is in the scene (footprint, not the "
-                                    "model); the model that was here stays"}
+        return {"kept": [], "said": "it is a tileset: its preview (coarsest level) is in the scene; "
+                                    "the model that was here stays"}
     chain = set(governance.chain_of(graph, res_id))
     removed, kept = [], []
     for obj in list(bpy.data.objects):
@@ -1140,7 +1140,7 @@ def fill(context, rows: List[Dict[str, Any]]) -> None:  # pragma: no cover — b
     shown_as_ghost = {str(o.get(PROP_OF)) for o in context.scene.objects if is_ghost(o)}
     for x in rows:
         if {x.get("id"), x.get("use_id"), *(m["id"] for m in x.get("members") or [])} & shown_as_ghost:
-            x["tag"] = "ghost in the scene"
+            x["tag"] = "tileset preview in the scene"
     wm.em_files.clear()
     for x in rows:
         it = wm.em_files.add()
@@ -1264,7 +1264,7 @@ def draw_card(layout, context, graph, it) -> None:  # pragma: no cover — bpy
     # EMT-H · the footprint of a tileset, in words
     from . import ghost
     for line in ghost.lines(context.scene.objects, [it.id, it.use_id, *(m["id"] for m in members)]):
-        col.label(text=line, icon="GHOST_ENABLED")
+        col.label(text=line, icon="MESH_GRID")
     # 3 · the gestures possible now, and only those
     res = next((r for r in file_states.ULTIMI.get("results") or [] if r["id"] == it.id), None)
     acts = card.row(align=True)

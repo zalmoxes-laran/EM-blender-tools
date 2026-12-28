@@ -31,7 +31,8 @@ GHOST_BYTES = 10 ** 6
 AMOUNTS = (("ALL", "Everything", "All the files Blender needs"),
            ("LIGHT", "Light levels", "Of a model with levels of detail only the lightest; "
                                      "the rest as it is"),
-           ("PROXIES", "Proxies and ghosts", "Only the proxies, and the footprint of the tilesets"))
+           ("PROXIES", "Proxies and tileset previews",
+            "Only the proxies, and the coarsest level of the tilesets"))
 _LABEL = {k: label for k, label, _ in AMOUNTS}
 
 #: the rows as the .blend remembers them (a room's graph is not in the file)
@@ -186,7 +187,7 @@ def line(c: Dict[str, Any], what: str = "This room") -> str:
     out = (f"{what}: {human(c['total'])} · already here: {human(c['here'])} · "
            f"to download: {human(c['todo'])} · free on the disk: {human(c['free'])}")
     if c["ghosts"]:
-        out += f" · {c['ghosts']} tileset(s) only as a ghost"
+        out += f" · {c['ghosts']} tileset(s) only as a preview (coarsest level)"
     if c["unknown"]:
         out += f" · {c['unknown']} file(s) of unknown size, not counted"
     return out

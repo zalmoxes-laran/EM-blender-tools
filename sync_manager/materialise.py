@@ -460,9 +460,11 @@ def _one_ghost(graph, record, ghosts, report, bring) -> None:
     except Exception as exc:                # noqa: BLE001 — a refusal is a row, not a crash
         status = getattr(exc, "status", None)
         soft = status in (401, 403, 404) or isinstance(exc, _ghost().GhostError)
-        report["skipped" if soft else "failed"].append(
-            {**_row(record), "reason": _refusal(status, exc)})
+        reason = _refusal(status, exc)
+        _ghost().REFUSED[str(record.get("resource_id"))] = reason      # its card in Files says it
+        report["skipped" if soft else "failed"].append({**_row(record), "reason": reason})
         return
+    _ghost().REFUSED.pop(str(record.get("resource_id")), None)
     row = {**_row(record), "epochs": [], "ghost": True, **got}
     report["materialised"].append(row)
     report["ghosts"].append(row)
@@ -500,8 +502,7 @@ def summarise(report: Dict[str, Any]) -> str:
     ghosts = len(report.get("ghosts") or [])
     parts = [f"{len(report['materialised']) - ghosts} materialised"]
     if ghosts:
-        parts.append(f"{ghosts} tileset(s) shown as a ghost (footprint, not the model; "
-                     f"read in part, digest not verified)")
+        parts.append(f"{ghosts} tileset preview(s) (coarsest level; read in part, digest not verified)")
     if report["reused"]:
         parts.append(f"{len(report['reused'])} already here")
     if report["skipped"]:

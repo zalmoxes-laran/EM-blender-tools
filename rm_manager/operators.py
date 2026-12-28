@@ -1720,7 +1720,7 @@ class RM_OT_promote_to_rm(Operator):
         from ..sync_manager.ghost import is_ghost
         selected_objects = [o for o in selected_objects if not is_ghost(o)]
         if not selected_objects:
-            self.report({'ERROR'}, "Only ghosts selected: the footprint of a tileset is not a model")
+            self.report({'ERROR'}, "Only tileset previews selected: a preview is not a model")
             return {'CANCELLED'}
 
         epochs = scene.em_tools.epochs
