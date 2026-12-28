@@ -4,7 +4,7 @@ to keep always»).
 Offline: no node, no bucket, no network. The node is a FAKE held in this
 process (a dict of digests → bytes): the transport of the room importer
 (``room_import.node.upload_asset``), the probe ``file_states.node_probe``, the
-GET of «Keep on this computer» (``file_states._urlopen``) and the GET of
+GET and HEAD of the room client (``room._urlopen``) and the GET of
 «Download the package» (``scene_package._urlopen``) read and write it. The
 bucket is a LOCAL object store (a folder), registered with s3Dgraphy's
 ``register_store`` and named by ``EM_OBJECT_STORE``. The operators run as they
@@ -45,19 +45,32 @@ The cases (PASSA / DIFETTO / NP):
   cache copy (and the project's file) where they are;
 * RC7 «Download the package» writes ``<stem>-package-<sha12>.blend`` in the
   folder asked (its digest checked), unpacked by a background Blender;
-* RC8 Files and Project storage are drawn in Exchange.
+* RC8 Files and Project storage are drawn in Exchange;
+* RC9 (MICRO EMT-I, before RC2) the sums in one line before «Download»; on a
+  disk almost full nothing is asked of the node, and less is proposed;
+* RC10 Sync brings a model; the .blend is closed WITHOUT saving and opened
+  again: the model comes back from the cache, no byte asked of the node; on a
+  disk almost full Sync downloads nothing and says why;
+* RC11 at the opening of the .blend of a room: «N here · M changed · K only
+  online», from the graph or, when it is not in memory, from what the file
+  remembers; with no network what is not here is missing;
+* RC12 a model with three levels on a small disk: nothing by default, only the
+  lightest when asked for less, each level asked of the node once; the sums of
+  «Compose a .blend from the graph» and of «Bring the models of this study».
 
 Exit 1 when a case is DIFETTO.
 """
 import glob
 import hashlib
 import importlib
+import io
 import json
 import os
 import shutil
 import sys
 import time
 import traceback
+import types
 import zipfile
 
 import bpy
@@ -104,6 +117,8 @@ FL = M("sync_manager.files_list")
 ROOM = M("sync_manager.room")
 AV = M("sync_manager.asset_versions")
 SP = M("sync_manager.scene_package")
+RC = M("sync_manager.room_counts")
+SC = M("sync_manager.scene_check")
 SYNC_OPS = M("sync_manager.operators")
 from s3dgraphy.room_import import node as UP  # noqa: E402
 
@@ -181,18 +196,15 @@ def _upload_asset(base, room, path, sha256, media_type, token, *a, **k):
 UP.upload_asset = _upload_asset
 
 
-class _Answer:
+GETS = []        # the digests whose BYTES were asked of the node
+
+
+class _Answer(io.BytesIO):
+    status = 200
+
     def __init__(self, data):
-        self.data = data
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *a):
-        return False
-
-    def read(self):
-        return self.data
+        super().__init__(data)
+        self.headers = {"Content-Length": str(len(data)), "Content-Type": ""}
 
 
 def _node_get(request, timeout=None):
@@ -200,10 +212,12 @@ def _node_get(request, timeout=None):
     hexd = next((h for h in NODE if h in url), None)
     if hexd is None:
         raise OSError(f"fake node: nothing at {url}")
+    if request.get_method() == "GET":
+        GETS.append(hexd)
     return _Answer(NODE[hexd])
 
 
-FS._urlopen = _node_get
+ROOM._urlopen = _node_get
 OPS_SENT = []
 SYNC_OPS.emit_op = lambda op, *a, **k: OPS_SENT.append(op)
 
@@ -503,12 +517,224 @@ def rc8():
     case("RC8", "Files e Project storage sono disegnati in Exchange", ok, seen)
 
 
+# ── RC9 · the sums before the download ───────────────────────────────────────
+def rc9():
+    GETS.clear()
+    real = RC.free_here
+    files = os.path.join(AV.cache_folder(), AV.CACHE_DIR, "files")
+    RC.free_here = lambda: 10 ** 9 + 10            # 10 bytes more than the reserve
+    try:
+        r = _cancelled_ok(lambda: bpy.ops.em.files_keep(resource_id=""))
+    finally:
+        RC.free_here = real
+    model = types.SimpleNamespace(resource_id="", amount="ALL")
+
+    cls = next(c for c in FS._CLASSES if c.__name__ == "EM_OT_files_keep")
+    model._rows = lambda graph: cls._rows(model, graph)
+    s = cls._sums(model, C, g)
+    want = {"here": sum(len(B[k]) for k in ("proxy", "proxy2", "master", "lod0")),
+            "todo": sum(len(B[k]) for k in ("lod1", "rb"))}
+    said = (f"This room: {RC.human(want['here'] + want['todo'])} · already here: "
+            f"{RC.human(want['here'])} · to download: {RC.human(want['todo'])} · free on the disk: ")
+    # the dialogs of «Download» and of «Sync the scene…» are drawn with it
+    drawn = []
+
+    class Rec:
+        def __getattr__(self, name):
+            def call(*a, **k):
+                drawn.append(k.get("text") or (a[-1] if a else name))
+                return Rec()
+            return call
+    model.layout, model.said = Rec(), s
+    cls.draw(model, C)
+    sync = next(c for c in SC._CLASSES if c.__name__ == "EM_OT_scene_check")
+    sync.draw(types.SimpleNamespace(layout=Rec(), _sums={**s, "refusal": "not enough space"}), C)
+    seen = {"op": str(r), "gets": list(GETS), "line": s["line"], "want": said, "drawn": drawn}
+    ok = (drawn.count("amount") == 2 and "Not enough space" in drawn
+          and "CANCELLED" in r and "not enough space" in str(r) and not GETS
+          and not os.path.isdir(files) and s["line"].startswith(said) and not s["refusal"])
+    case("RC9", "prima di «Download» il conto in una riga; col disco quasi pieno non si chiede "
+         "niente al nodo e lo si dice", ok, seen)
+
+
+# ── RC10 · what was downloaded outlives «close without saving» ───────────────
+def list_graph():
+    em = bpy.context.scene.em_tools
+    em.graphml_files.clear()
+    em.graphml_files.add().name = GID
+    em.active_file_index = 0
+
+
+def add_model(rid, size):
+    """An RM whose glb (a cube) only the node holds. → its digest"""
+    bpy.ops.mesh.primitive_cube_add(size=size)
+    obj, path = bpy.context.object, os.path.join(WORK, rid + ".glb")
+    bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", use_selection=True)
+    bpy.data.objects.remove(obj)
+    with open(path, "rb") as fh:
+        data = fh.read()
+    hexd = sha_hex(data)
+    NODE[hexd] = data
+    if g.find_node_by_id("RM_cube") is None:
+        g.add_node(RepresentationModelNode("RM_cube", name="RM cube", type="RM", description=""))
+    api.add_resource(g, resource_id=rid, name=rid, kind="3d_model",
+                     files=[{"url": f"RM/{rid}.glb", "checksum": "sha256:" + hexd}])
+    g.find_node_by_id(rid).data["residency"] = "resident"
+    g.add_edge(f"RM_cube_has_{rid}", "RM_cube", rid, "has_linked_resource")
+    return hexd
+
+
+def cubes():
+    return [o.name for o in bpy.data.objects if str(o.get("em_resource_id") or "").startswith("cube")]
+
+
+def rc10():
+    # the models of the cases above are not glTF: this case has its own
+    for n in [n for n in g.nodes if n.node_id not in ("US1", "US2", "D05", "RM_ep1")]:
+        n.data["residency"] = "reference"
+    SYNC_OPS.current_session = lambda context=None: types.SimpleNamespace(seated=True, joined=True)
+    hexd = add_model("cube_a", 1.0)
+    bpy.ops.wm.save_as_mainfile(filepath=BLEND)
+    GETS.clear()
+    real = RC.free_here
+    RC.free_here = lambda: 10 ** 9
+    full = SC.check_scene(bpy.context, g, download=True)
+    RC.free_here = real
+    none = {"gets": list(GETS), "cubes": cubes(), "why": full["no_room"]}
+    first = SC.check_scene(bpy.context, g, download=True)
+    came, asked = cubes(), list(GETS)
+    kept = glob.glob(os.path.join(os.path.dirname(BLEND), "em_cache", "files", hexd[:2], hexd + "*"))
+    bpy.ops.wm.open_mainfile(filepath=BLEND)          # closed without saving
+    list_graph()
+    gone = cubes()
+    GETS.clear()
+    SC.check_scene(bpy.context, g, download=True)
+    seen = {"full_disk": none, "line": first["count"]["line"], "came": came, "asked": asked,
+            "kept": kept, "after_reopening": gone, "back": cubes(), "asked_again": list(GETS)}
+    ok = (not none["gets"] and not none["cubes"] and "not enough space" in none["why"]
+          and first["count"]["line"].startswith("This room: ") and len(came) == 1
+          and asked == [hexd] and len(kept) == 1 and gone == [] and len(cubes()) == 1 and not GETS)
+    case("RC10", "chiudere senza salvare non fa riscaricare: il modello torna dalla cache, zero "
+         "byte chiesti al nodo; col disco pieno Sync non scarica e dice perché", ok, seen)
+
+
+# ── RC11 · the line at the opening ───────────────────────────────────────────
+def rc11():
+    add_model("cube_b", 2.0)
+    SC.check_scene(bpy.context, g, download=False)    # the file remembers the study's files
+    bpy.ops.wm.save_as_mainfile(filepath=BLEND)
+    seen = {}
+
+    def opened(what, listed):
+        bpy.ops.wm.open_mainfile(filepath=BLEND)
+        if listed:
+            list_graph()
+        before = len(GETS)
+        FS._check_now()                               # what the opening does by itself
+        seen[what] = RC.OPENED.get("line")
+        assert len(GETS) == before, "the opening downloads nothing"
+    opened("no graph in memory", False)
+    probe = FS.node_probe
+    FS.node_probe = lambda: None
+    opened("offline", False)
+    FS.node_probe = probe
+    # the room has a newer version of the model the scene holds
+    add_model("cube_a2", 3.0)
+    g.add_edge("cube_a2_rev", "cube_a2", "cube_a", "was_revision_of")
+    opened("with the graph", True)
+
+    class Rec:
+        lines = []
+
+        def label(self, text="", icon=""):
+            Rec.lines.append(text)
+    RC.draw_opened(Rec())
+    seen["drawn"] = Rec.lines
+    # a .blend that works in no room says nothing
+    room_id, ROOM._session["room_id"] = ROOM._session["room_id"], None
+    seen["no room"] = RC.at_opening(bpy.context, g)
+    ROOM._session["room_id"] = room_id
+    ok = (seen["no graph in memory"] == "1 here · 0 changed · 1 only online"
+          and seen["offline"] == "1 here · 0 changed · 0 only online · 1 missing (room not connected)"
+          and seen["with the graph"] == "0 here · 1 changed · 1 only online"
+          and seen["drawn"] == [seen["with the graph"]] and seen["no room"] == "")
+    case("RC11", "all'apertura del .blend: qui, cambiati, solo online; senza rete mancanti", ok, seen)
+
+
+# ── RC12 · the levels of a model, a composition, the models of the study ─────
+def rc12():
+    bpy.ops.wm.open_mainfile(filepath=BLEND)
+    list_graph()
+    for i in ("cube_a", "cube_a2", "cube_b"):
+        g.find_node_by_id(i).data["residency"] = "reference"
+    g.add_node(RepresentationModelNode("RM_levels", name="RM levels", type="RM", description=""))
+    digest = {"master": add_model("cube_m", 4.0)}
+    g.edges[:] = [e for e in g.edges if e.edge_target != "cube_m"]
+    g.add_edge("RM_levels_has_cube_m", "RM_levels", "cube_m", "has_linked_resource")
+    for level, size in (("lod1", 5.0), ("lod2", 6.0)):
+        # the bytes of a cube, not a resource of their own: a version of cube_m
+        digest[level] = add_model("tmp_" + level, size)
+        g.find_node_by_id("tmp_" + level).data["residency"] = "reference"
+        api.add_version(g, "cube_m", level=level, use=["web"], residency="resident",
+                        files=[{"path": f"{level}.glb", "url": f"RM/{level}.glb",
+                                "checksum": "sha256:" + digest[level]}])
+    for level, size in (("master", 9000), ("lod1", 5000), ("lod2", 1000)):
+        node = next(n for n in g.nodes if (getattr(n, "data", None) or {}).get("checksum")
+                    == "sha256:" + digest[level] and n.data.get("residency") == "resident")
+        node.data["size_bytes"] = size
+    GETS.clear()
+    real = RC.free_here
+    RC.free_here = lambda: 10 ** 9 + 4000        # lod2 twice (cache, library), no more
+    full = SC.check_scene(bpy.context, g, download=True)
+    before = list(GETS)
+    light = SC.check_scene(bpy.context, g, download=True, amount="LIGHT")
+    RC.free_here = real
+    lib = light["libraries"]
+    seen = {"refusal": full["count"]["refusal"], "propose": full["count"]["propose"],
+            "before": before, "gets": list(GETS), "levels": lib["fetched_levels"],
+            "why_not": lib["why_not"], "digest": digest}
+    ok = (seen["propose"] == "LIGHT" and "«Light levels»: 1 kB" in seen["refusal"] and not before
+          and seen["gets"] == [digest["lod2"]] and lib["fetched_levels"] == ["RM levels@lod2"])
+    everything = SC.check_scene(bpy.context, g, download=True)
+    seen["all"] = {"line": everything["count"]["line"], "gets": list(GETS),
+                   "levels": everything["libraries"]["fetched_levels"]}
+    ok = ok and sorted(GETS) == sorted(digest.values())      # each one, once
+    # the library lost: its files are still in the cache
+    lib_path = AV.library_abspath("cube_m", ROOM_ID)
+    bpy.ops.wm.open_mainfile(filepath=BLEND)
+    list_graph()
+    os.remove(lib_path)
+    GETS.clear()
+    again = SC.check_scene(bpy.context, g, download=True)
+    seen["library lost"] = {"gets": list(GETS), "levels": again["libraries"]["fetched_levels"]}
+    ok = ok and not GETS and len(again["libraries"]["fetched_levels"]) == 3
+    # a composition: one file here, one to fetch
+    BC, SO = M("sync_manager.blend_compose"), M("sync_manager.study_offer")
+    to = os.path.join(WORK, "project", "em_cache", "files", digest["lod1"][:2], digest["lod1"] + ".glb")
+    source = {"how": "fetch", "file": to, "fetch": [{"sha256": digest["lod1"], "to": to}]}
+    plan = {"project_folder": os.path.join(WORK, "project"), "fetch": source["fetch"],
+            "items": [{"source": {"file": PATH["lod0"]}}, {"source": source}]}
+    ROOM._SIZES.clear()
+    here, there = RC.human(len(B["lod0"])), RC.human(len(NODE[digest["lod1"]]))
+    models = {"on_disk": [{"file": PATH["lod0"]}], "only_in_room": [{"source": source}]}
+    seen["compose"], seen["models"] = BC.plan_sums(plan)["line"], SO.models_sums(models)["line"]
+    want = f"already here: {here} · to download: {there} · "
+    got = BC.fetch_files(plan["fetch"])
+    seen["fetched"], seen["again"] = got, BC.plan_sums(plan)["line"]
+    ok = (ok and want in seen["compose"] and want in seen["models"] and got["fetched"] == 1
+          and "to download: 0 B" in seen["again"])
+    case("RC12", "poco spazio: si propone «Light levels» e arriva solo il livello leggero; persa la "
+         "libreria si rifà dalla cache; il conto di «Compose» e di «Bring the models»", ok, seen)
+
+
 META = {"started": time.strftime("%Y-%m-%d %H:%M:%S"), "blender": bpy.app.version_string,
         "s3dgraphy": getattr(s3dgraphy, "__version__", "?")}
-for code, title, fn in (("RC1", "build_rows", rc1), ("RC2", "keep", rc2),
+for code, title, fn in (("RC1", "build_rows", rc1), ("RC9", "sums", rc9), ("RC2", "keep", rc2),
                         ("RC3", "upload bucket", rc3), ("RC4", "free local", rc4),
                         ("RC5", "upload room", rc5), ("RC6", "cache protected", rc6),
-                        ("RC7", "download package", rc7), ("RC8", "Exchange", rc8)):
+                        ("RC7", "download package", rc7), ("RC8", "Exchange", rc8),
+                        ("RC10", "closed without saving", rc10), ("RC11", "opening", rc11),
+                        ("RC12", "levels", rc12)):
     run(code, title, fn)
 META["ended"] = time.strftime("%Y-%m-%d %H:%M:%S")
 tally = {}
