@@ -128,7 +128,7 @@ def refresh_bundled_s3dgraphy(python_version: str = '3.11') -> None:
     # from the "same" version measured different (a renamed module still in it).
     # Only a source that has moved past the pin (unpublished) is built.
     import re as _re
-    pin = _re.search(r"^s3dgraphy>=([^,\s]+)",
+    pin = _re.search(r"^s3dgraphy(?:>=|==)([^,\s]+)",
                      (Path(__file__).parent / 'requirements_wheels.txt').read_text(),
                      _re.MULTILINE)
     here = _re.search(r'^version\s*=\s*"([^"]+)"',

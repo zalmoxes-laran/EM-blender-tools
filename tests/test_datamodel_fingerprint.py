@@ -25,7 +25,7 @@ def test_l_atteso_e_quello_della_ruota_importata():
 
 def test_il_pin_chiede_almeno_la_versione_dell_impronta():
     expected = banner.expected_fingerprint()
-    pin = re.search(r"^s3dgraphy>=([^,\s]+)",
+    pin = re.search(r"^s3dgraphy(?:>=|==)([^,\s]+)",
                     (ROOT / "scripts" / "requirements_wheels.txt").read_text(),
                     re.MULTILINE).group(1)
     assert expected["s3dgraphy"] == pin
