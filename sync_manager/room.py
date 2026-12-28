@@ -286,23 +286,56 @@ def get_asset(ref: str, timeout: float = 60.0) -> Tuple[bytes, str]:
             data = response.read()
             media = response.headers.get("Content-Type") or "application/octet-stream"
     except urllib.error.HTTPError as exc:
-        # The status travels with the sentence: 403 here is the EMBARGO GATE,
-        # not a missing file, and the consumer (materialise.py) has to be able
-        # to say so. Same words as before for 404 and the rest.
-        if exc.code == 403:
-            message = (f"the room will not serve {ref} to this token (403): "
-                       f"an embargo, or a role below editor")
-        elif exc.code == 401:
-            message = f"the room did not accept the token (401) for {ref}"
-        else:
-            message = f"the room has no asset {ref} ({exc.code})"
-        raise RoomError(message, status=exc.code) from exc
+        raise _no_asset(exc, ref) from exc
     except urllib.error.URLError as exc:
         raise RoomError(f"could not reach the room: {exc.reason}") from exc
     if content_id(data) != ref:
         raise RoomError(f"the asset {ref} does not hash to its own reference — "
                         f"do not use these bytes")
     return data, media
+
+
+def _no_asset(exc: urllib.error.HTTPError, ref: str) -> RoomError:
+    # The status travels with the sentence: 403 here is the EMBARGO GATE,
+    # not a missing file, and the consumer (materialise.py) has to be able
+    # to say so. Same words as before for 404 and the rest.
+    if exc.code == 403:
+        message = (f"the room will not serve {ref} to this token (403): "
+                   f"an embargo, or a role below editor")
+    elif exc.code == 401:
+        message = f"the room did not accept the token (401) for {ref}"
+    else:
+        message = f"the room has no asset {ref} ({exc.code})"
+    return RoomError(message, status=exc.code)
+
+
+def get_asset_range(ref: str, start: int, length: int,
+                    timeout: float = 60.0) -> Tuple[bytes, int]:
+    """`length` bytes of a stored asset from `start` — or its last `-start`
+    bytes when `start` is negative. Returns `(bytes, size of the whole asset)`.
+
+    HTTP `Range`, the one interval the node reads (`_byte_range`). The digest
+    names the WHOLE file, so nothing here can verify it: whoever reads by parts
+    says so (`ghost.py`). A node that ignores `Range` answers 200 with
+    everything: that answer is refused BEFORE its body is read — reading by
+    parts exists not to download the file whole.
+    """
+    span = f"bytes={start}-{start + length - 1}" if start >= 0 else f"bytes={start}"
+    request = urllib.request.Request(asset_url(ref), method="GET",
+                                     headers={**_auth_headers(), "Range": span})
+    try:
+        with _urlopen(request, timeout=timeout) as response:
+            said = str(response.headers.get("Content-Range") or "")
+            if response.status != 206 or "/" not in said:
+                raise RoomError(f"this node does not serve {ref} by parts "
+                                f"(HTTP {response.status} to a Range)")
+            data = response.read()
+    except urllib.error.HTTPError as exc:
+        raise _no_asset(exc, ref) from exc
+    except urllib.error.URLError as exc:
+        raise RoomError(f"could not reach the room: {exc.reason}") from exc
+    total = said.rsplit("/", 1)[-1]
+    return data, int(total) if total.isdigit() else 0
 
 
 # ── the .blend safety archive (opaque snapshots, on demand) ──────────────────

@@ -124,7 +124,36 @@ def plan(graph: Any) -> Dict[str, Any]:
         residence = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(residence)
         apply_to_summary = residence.apply_to_summary
-    return apply_to_summary(graph, superseded_out(graph, geometry_summary(graph)))
+    # EMT-H · meshes when there are some, else the ghost of the tileset
+    return _ghost().choose(graph, apply_to_summary(
+        graph, superseded_out(graph, geometry_summary(graph))))
+
+
+def _ghost():
+    """`sync_manager/ghost.py`, also outside the package (the suite)."""
+    try:
+        from . import ghost
+        return ghost
+    except ImportError:
+        import importlib.util
+        import sys
+        if "_em_ghost" not in sys.modules:
+            spec = importlib.util.spec_from_file_location(
+                "_em_ghost", os.path.join(os.path.dirname(__file__), "ghost.py"))
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            sys.modules["_em_ghost"] = module
+        return sys.modules["_em_ghost"]
+
+
+def ghosts_in_scene(objects: Any = None) -> Dict[str, Any]:
+    """The tileset's resource → a ghost of it in the scene. Apart from
+    `scene_digests` on purpose: a ghost is not those bytes."""
+    if objects is None:                     # pragma: no cover — needs bpy
+        import bpy  # type: ignore
+        objects = bpy.data.objects
+    G = _ghost()
+    return {str(o.get(G.PROP_OF)): o for o in objects if G.is_ghost(o)}
 
 
 def superseded_out(graph: Any, summary: Dict[str, Any]) -> Dict[str, Any]:
@@ -268,7 +297,9 @@ def materialise(graph: Any, *,
                 fetch: Optional[Callable[[str], Any]] = None,
                 importer: Optional[Callable[[str], List[Any]]] = None,
                 objects: Any = None,
-                limit: Optional[int] = None) -> Dict[str, Any]:
+                limit: Optional[int] = None,
+                bring_ghost: Optional[Callable[[Any, Dict[str, Any]], Dict[str, Any]]] = None
+                ) -> Dict[str, Any]:
     """Fetch and import the store-backed geometry of `graph`.
 
     Returns a report — never raises for one bad row, because a batch that stops
@@ -299,15 +330,23 @@ def materialise(graph: Any, *,
     if limit is not None:
         todo = todo[:limit]
     known = scene_digests(objects)
+    ghosts = ghosts_in_scene(objects)
 
     report: Dict[str, Any] = {
         "materialised": [], "reused": [], "skipped": [], "failed": [],
         "elsewhere": summary["counts"]["elsewhere"],
         "considered": len(todo),
         "versions": len(versions),
+        #: EMT-H · the rows of `materialised` that are a tileset's footprint
+        "ghosts": [],
+        "tilesets_left": len(summary.get("tilesets_left") or []),
     }
 
     for record in todo:
+        if record.get("ghost"):
+            _one_ghost(graph, record, ghosts, report,
+                       bring_ghost or _ghost().bring)
+            continue
         checksum = _full(record.get("checksum"))
         if not checksum:
             report["skipped"].append({**_row(record),
@@ -370,6 +409,27 @@ def materialise(graph: Any, *,
     return report
 
 
+def _one_ghost(graph, record, ghosts, report, bring) -> None:
+    """EMT-H · a tileset alone: its coarsest level, read by parts."""
+    here = ghosts.get(str(record.get("resource_id")))
+    if here is not None:
+        report["reused"].append({**_row(record), "ghost": True,
+                                 "object": getattr(here, "name", str(here))})
+        return
+    try:
+        got = bring(graph, record)
+    except Exception as exc:                # noqa: BLE001 — a refusal is a row, not a crash
+        status = getattr(exc, "status", None)
+        soft = status in (401, 403, 404) or isinstance(exc, _ghost().GhostError)
+        report["skipped" if soft else "failed"].append(
+            {**_row(record), "reason": _refusal(status, exc)})
+        return
+    row = {**_row(record), "epochs": [], "ghost": True, **got}
+    report["materialised"].append(row)
+    report["ghosts"].append(row)
+    ghosts[str(record.get("resource_id"))] = got["objects"][0]
+
+
 def _row(record: Dict[str, Any]) -> Dict[str, Any]:
     return {"checksum": str(record.get("checksum") or ""),
             "node_id": str(record.get("node_id") or ""),
@@ -398,7 +458,11 @@ def _refusal(status: Optional[int], exc: Exception) -> str:
 def summarise(report: Dict[str, Any]) -> str:
     """One line for the status bar. Counts first, and the skips are NOT hidden
     among them: a skipped row is the thing the user has to know about."""
-    parts = [f"{len(report['materialised'])} materialised"]
+    ghosts = len(report.get("ghosts") or [])
+    parts = [f"{len(report['materialised']) - ghosts} materialised"]
+    if ghosts:
+        parts.append(f"{ghosts} tileset(s) shown as a ghost (footprint, not the model; "
+                     f"read in part, digest not verified)")
     if report["reused"]:
         parts.append(f"{len(report['reused'])} already here")
     if report["skipped"]:
@@ -453,6 +517,12 @@ def _operator_classes():
             except Exception as exc:        # noqa: BLE001 — the reason is the user's
                 self.report({"ERROR"}, f"could not materialise: {exc}")
                 return {"CANCELLED"}
+            for row in report["ghosts"]:
+                self.report({"INFO"}, f"{row['name'] or row['node_id']}: "
+                                      f"{_ghost().SAID} — {row['check']}")
+            if report["ghosts"]:
+                from . import file_states
+                file_states.check_soon()    # the row in Files says it too
             for row in report["skipped"]:
                 self.report({"WARNING"}, f"{row['name'] or row['node_id']}: {row['reason']}")
             for row in report["failed"]:

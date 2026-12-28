@@ -66,7 +66,9 @@ def classify_scene(summary: Dict[str, Any],
             by_digest.setdefault(_digest(obj["digest"]), obj["name"])
         if obj.get("resource_id"):
             by_resource.setdefault(str(obj["resource_id"]), []).append(obj)
-    here, missing, changed = [], [], []
+    here, missing, changed, ghosts = [], [], [], []
+    #: EMT-H · tileset resource → its ghost here
+    footprint = {str(o["ghost_of"]): o["name"] for o in objects if o.get("ghost_of")}
     seen = set()
     for record in summary.get("resident") or []:
         digest = _digest(record.get("checksum"))
@@ -74,6 +76,9 @@ def classify_scene(summary: Dict[str, Any],
         if key in seen:
             continue
         seen.add(key)
+        if record.get("ghost") and str(record.get("resource_id")) in footprint:
+            ghosts.append({**record, "object": footprint[str(record["resource_id"])]})
+            continue
         if digest and digest in by_digest:
             here.append({**record, "object": by_digest[digest]})
             continue
@@ -88,6 +93,8 @@ def classify_scene(summary: Dict[str, Any],
                        if not o.get("linked") and o.get("type") in GEOMETRY_TYPES)
     return {"here": here, "missing": missing, "changed": changed,
             "external": list(summary.get("elsewhere") or []),
+            "ghosts": ghosts,
+            "tilesets_left": list(summary.get("tilesets_left") or []),
             "only_here": only_here}
 
 
@@ -138,6 +145,11 @@ def sentences(report: Dict[str, Any]) -> List[str]:
         out.append(f"{len(report['missing'])} missing from the scene "
                    f"(not downloaded: "
                    f"{report.get('no_room') or 'Sync downloads them in a room'})")
+    # EMT-H · the footprints, said for what they are
+    ghosts = _ghosts(report)[0]
+    if ghosts:
+        out.append(f"{ghosts} tileset(s) shown as a ghost: the footprint, not the model "
+                   f"(read in part, digest of the file not verified)")
     out.append(f"{len(report['changed'])} changed: the scene holds an older "
                f"version than the graph cites")
     out.append(f"{len(report['external'])} external reference(s), left where "
@@ -174,8 +186,14 @@ def scene_objects(context, graph) -> List[Dict[str, Any]]:  # pragma: no cover �
     except Exception:  # noqa: BLE001 — no RM list on this scene
         pass
     finder = getattr(graph, "find_node_by_name", None)
+    from .ghost import PROP_OF, is_ghost
     out = []
     for obj in bpy.data.objects:
+        if is_ghost(obj):           # neither a model of the graph nor «only here»
+            out.append({"name": obj.name, "type": obj.type, "digest": "",
+                        "resource_id": "", "linked": True,
+                        "ghost_of": str(obj.get(PROP_OF) or "")})
+            continue
         bound = any(obj.get(p) for p in _BINDING_PROPS)
         proxy = False
         if not bound and obj.name not in rm_names and callable(finder):
@@ -316,6 +334,13 @@ def check_scene(context, graph, *, download: bool,
     return report
 
 
+def _ghosts(report: Dict[str, Any]) -> tuple:
+    """EMT-H · → `(ghosts in the scene, those that came now)`: counted apart,
+    a footprint is not a model that is «here»."""
+    now = len((report.get("fetch") or {}).get("ghosts") or [])
+    return len(report.get("ghosts") or []) + now, now
+
+
 def counts_line(report: Dict[str, Any], at: str = "") -> str:
     """P2 · the scene's counts in one line, with the signs of the one list:
     «◉ N here · ✕ missing · ≠ changed · ↗ references · ◆ only here · checked
@@ -324,12 +349,15 @@ def counts_line(report: Dict[str, Any], at: str = "") -> str:
     edited = int(report.get("edited") or 0)
     # what Sync just downloaded is here now (measured: «◉ 0 here» after 66
     # had arrived)
-    here = len(report.get('here') or []) + int(report.get("downloaded") or 0)
+    ghosts, now = _ghosts(report)
+    here = len(report.get('here') or []) + int(report.get("downloaded") or 0) - now
     parts = [f"◉ {here} here",
              f"✕ {len(report.get('missing') or []) - int(report.get('downloaded') or 0)} missing",
              f"≠ {len(report.get('changed') or []) + edited} changed",
              f"↗ {len(report.get('external') or [])} references",
              f"◆ {len(report.get('only_here') or [])} only here"]
+    if ghosts:
+        parts.insert(1, f"{ghosts} ghost{'s' if ghosts != 1 else ''}")
     return " · ".join(parts) + (f" · checked {at}" if at else "")
 
 
@@ -337,7 +365,7 @@ def tally_of(report: Dict[str, Any], at: str = "") -> Dict[str, Any]:
     """P1 · the same counts as numbers, for the one word of «Where you work»
     (`where.scene_status`): what `counts_line` writes, before it is a line."""
     downloaded = int(report.get("downloaded") or 0)
-    return {"here": len(report.get("here") or []) + downloaded,
+    return {"here": len(report.get("here") or []) + downloaded - _ghosts(report)[1],
             "missing": len(report.get("missing") or []) - downloaded,
             "changed": len(report.get("changed") or []) + int(report.get("edited") or 0),
             "external": len(report.get("external") or []),

@@ -295,6 +295,9 @@ def source_texture_px(path: str) -> int:
 
 def estimate_lines(est: Dict[str, Any]) -> List[str]:
     """The confirmation's lines for an estimate (``detail.estimate``)."""
+    if est.get("from_room"):
+        return [f"{est.get('pieces', 0)} pieces · ≈ {(est.get('file_bytes') or 0) / 1048576:,.1f} MB to read "
+                f"from the room (triangles known only after)"]
     out = [f"{est.get('pieces', 0)} pieces · {est.get('triangles', 0):,} triangles · "
            f"{(est.get('texture_px') or 0) / 1e6:.1f} Mpx of texture",
            f"≈ {est.get('ram_mb', 0):,.0f} MB in Blender · "
@@ -312,6 +315,10 @@ _OPEN: Dict[str, Tuple[float, Any, Any]] = {}
 def open_tileset(path: str):
     """``(tree, read_bytes)`` for a tileset, kept while its file is unchanged."""
     D = dt()
+    if is_room_source(path):                 # EMT-H · read by parts from the room
+        from . import ghost
+        store = ghost.store_for(path)
+        return ghost.light(store)[0], store.read
     key = os.path.normpath(path)
     try:
         mt = os.path.getmtime(path if not os.path.isdir(path) else os.path.join(path, "tileset.json"))
@@ -325,8 +332,33 @@ def open_tileset(path: str):
     return tree, rb
 
 
+def is_room_source(path: str) -> bool:
+    return str(path or "").startswith("room:")
+
+
+def refine_of(path: str, cut: Sequence[str], area: Sequence[float], to: Any,
+              tree: Any = None) -> Dict[str, Any]:
+    """``detail.refine`` on a tileset here, or on one read by parts from the
+    room (where the nested tileset.json the area reaches are opened first)."""
+    if is_room_source(path):
+        from . import ghost
+        return ghost.refine(ghost.store_for(path), cut, area, to=to)[1]
+    return dt().refine(tree if tree is not None else open_tileset(path)[0], cut, area, to=to)
+
+
+#: the estimate of the open dialog, over a room's tileset: a redraw asks nothing
+_ROOM_ESTIMATE: Dict[str, Any] = {}
+
+
 def tiles_estimate(path: str, ids: Sequence[str]) -> Dict[str, Any]:
     D = dt()
+    if is_room_source(path):
+        # nothing is downloaded before the person confirms: the sizes only
+        from . import ghost
+        key = json.dumps([path, list(ids)])
+        if _ROOM_ESTIMATE.get("key") != key:
+            _ROOM_ESTIMATE.update(key=key, bytes=ghost.weight(ghost.store_for(path), list(ids)))
+        return {**D.estimate([None] * len(ids)), "from_room": True, "file_bytes": _ROOM_ESTIMATE["bytes"]}
     _tree, rb = open_tileset(path)
     stats = []
     for i in ids:
@@ -432,12 +464,13 @@ def _matrix(m: Sequence[float]):  # pragma: no cover — bpy
 
 
 def load_tiles(context, path: str, ids: Sequence[str], folder: str, *, recipe: str, document: str,
-               ) -> Dict[str, Any]:  # pragma: no cover — bpy
+               resource: str = "") -> Dict[str, Any]:  # pragma: no cover — bpy
     """Write the tiles ``ids`` into ``folder`` (textures outside) and import
     them, each placed by its node's transform."""
     from mathutils import Matrix
     D = dt()
     tree, rb = open_tileset(path)
+    from_room = is_room_source(path)
     made: Dict[str, List[str]] = {}
     for tid in ids:
         node = tree["nodes"].get(tid)
@@ -445,7 +478,11 @@ def load_tiles(context, path: str, ids: Sequence[str], folder: str, *, recipe: s
         if not blob:
             continue
         got = D.unpack_glb(blob, folder, D.tile_name(tid))
-        objs = _import_gltf(got["gltf"])
+        from . import ghost
+        readable, plain = ghost.without_ktx2(got["gltf"])
+        objs = _import_gltf(readable)
+        for o in objs if plain else ():
+            o[ghost.PROP_PLAIN] = True
         T = _matrix(node["transform"])
         if got.get("rtc_center"):
             T = T @ Matrix.Translation(got["rtc_center"])
@@ -453,16 +490,71 @@ def load_tiles(context, path: str, ids: Sequence[str], folder: str, *, recipe: s
             if o.parent is None or o.parent not in objs:
                 o.matrix_world = T @ o.matrix_world
         _adopt(context, objs, recipe=recipe, document=document, source=path, tile=tid)
+        if from_room:
+            # EMT-H · tiles of a room's tileset are never the model: no way out
+            store = ghost.store_for(path)
+            for o in objs:
+                ghost.mark(o, resource, path, store.verdict(), ghost.SAID_DETAIL)
         made[tid] = [o.name for o in objs]
     return made
 
 
-def drop_tiles(context, tile_ids: Iterable[str]) -> int:  # pragma: no cover — bpy
+def room_recipe(graph, source: str, *, document: str, resource: str, area: Sequence[float],
+                level: Any) -> Dict[str, Any]:
+    """The recipe of a detail of a room's tileset: its resource, the locator
+    the graph records and the digest — never the «room:» of this session."""
+    node = graph.find_node_by_id(resource) if graph is not None and resource else None
+    return dt().recipe(document=document, resource=resource, source=_url_of(node) if node is not None else "",
+                       source_digest=source.split(":", 2)[-1], area=area, level=level)
+
+
+def state_of_source(source: str) -> Dict[str, Any]:  # pragma: no cover — bpy
+    """The state «More detail here» works on, read off the scene's tiles of
+    ``source``: with several ghosts, each keeps its own cut."""
+    st = empty_state()
+    tiles = [o for o in _bpy().data.objects if o.get(P_SOURCE) == source and o.get(P_TILE)]
+    if tiles:
+        st.update(kind="tileset", source=source, document=str(tiles[0].get(P_DOC) or ""),
+                  resource=str(tiles[0].get("em_ghost_of") or ""),
+                  cut=sorted({str(o[P_TILE]) for o in tiles}))
+    return st
+
+
+def follow_selection(context) -> Dict[str, Any]:  # pragma: no cover — bpy
+    """The scene's state, moved to the ghost that is selected (if one is)."""
+    st = get_state(context)
+    act = context.view_layer.objects.active
+    for o in ([act] if act is not None and act.select_get() else []) + list(context.selected_objects):
+        source = str(o.get(P_SOURCE) or "")
+        if is_room_source(source):
+            return st if source == st["source"] else state_of_source(source)
+    return st
+
+
+def _make_recipe(context, st: Dict[str, Any], area: Sequence[float], level: Any
+                 ) -> Tuple[Dict[str, Any], str]:  # pragma: no cover — bpy
+    """→ ``(recipe, folder of its files)`` for the source in ``st``."""
+    D = dt()
+    path = st["source"]
+    if is_room_source(path):
+        from .ghost import cache_root
+        r = room_recipe(_graph(context), path, document=st["document"], resource=st["resource"], area=area,
+                        level=level)
+        return r, D.cache_folder(cache_root(context), r)
+    em = em_folder_of(context)
+    src = os.path.relpath(path, em).replace(os.sep, "/") if em else path
+    r = D.recipe(document=st["document"], resource=st["resource"], source=src, area=area, level=level)
+    return r, D.cache_folder(em, r)
+
+
+def drop_tiles(context, tile_ids: Iterable[str], source: str = "") -> int:  # pragma: no cover — bpy
+    """The tiles ``tile_ids`` of ``source`` leave the scene (two tilesets may
+    both have a ``Data/a.glb``)."""
     bpy = _bpy()
     gone = set(tile_ids)
     n = 0
     for o in list(bpy.data.objects):
-        if o.get(P_TILE) in gone:
+        if o.get(P_TILE) in gone and (not source or o.get(P_SOURCE) == source):
             mesh = o.data if o.type == "MESH" else None
             bpy.data.objects.remove(o, do_unlink=True)
             if mesh is not None and mesh.users == 0:
@@ -536,8 +628,8 @@ def plan_light(context, path: str, level: Optional[int]) -> Dict[str, Any]:  # p
 def do_load_set(context, path: str, level: Optional[int]) -> Dict[str, Any]:  # pragma: no cover — bpy
     D = dt()
     st = get_state(context)
-    if st["kind"] == "tileset" and st["cut"]:
-        drop_tiles(context, st["cut"])
+    if st["kind"] == "tileset" and st["cut"] and not is_room_source(st["source"]):
+        drop_tiles(context, st["cut"], st["source"])
     tree, _rb = open_tileset(path)
     cut = D.light_set(tree, level)
     res, doc = source_document(context, path)
@@ -556,25 +648,20 @@ def do_load_set(context, path: str, level: Optional[int]) -> Dict[str, Any]:  # 
 
 
 def plan_more(context, area: Sequence[float], to: Any) -> Dict[str, Any]:  # pragma: no cover — bpy
-    st = get_state(context)
-    tree, _rb = open_tileset(st["source"])
-    got = dt().refine(tree, st["cut"], area, to=to)
+    st = follow_selection(context)
+    got = refine_of(st["source"], st["cut"], area, to)
     got["estimate"] = tiles_estimate(st["source"], got["load"])
     return got
 
 
 def do_more(context, area: Sequence[float], to: Any) -> Dict[str, Any]:  # pragma: no cover — bpy
-    D = dt()
-    st = get_state(context)
+    st = follow_selection(context)
     path = st["source"]
-    tree, _rb = open_tileset(path)
-    got = D.refine(tree, st["cut"], area, to=to)
-    em = em_folder_of(context)
-    src = os.path.relpath(path, em).replace(os.sep, "/") if em else path
-    r = D.recipe(document=st["document"], resource=st["resource"], source=src, area=area, level=to)
-    folder = D.cache_folder(em, r)
-    drop_tiles(context, got["drop"])
-    load_tiles(context, path, got["load"], folder, recipe=r["key"], document=r["document"])
+    got = refine_of(path, st["cut"], area, to)
+    r, folder = _make_recipe(context, st, area, to)
+    load_tiles(context, path, got["load"], folder, recipe=r["key"], document=r["document"],
+               resource=st["resource"])
+    drop_tiles(context, got["drop"], path)
     st["cut"] = got["cut"]
     st["recipes"] = list(st.get("recipes") or []) + [r]
     put_state(context, st)
@@ -585,18 +672,15 @@ def do_more(context, area: Sequence[float], to: Any) -> Dict[str, Any]:  # pragm
 
 
 def do_less(context, area: Sequence[float], to: Any) -> Dict[str, Any]:  # pragma: no cover — bpy
-    D = dt()
-    st = get_state(context)
+    st = follow_selection(context)
     path = st["source"]
     tree, _rb = open_tileset(path)
-    got = D.coarsen(tree, st["cut"], area, to=to)
-    em = em_folder_of(context)
+    got = dt().coarsen(tree, st["cut"], area, to=to)
     # what comes back up is what the light set's folder (or a new one) holds
-    src = os.path.relpath(path, em).replace(os.sep, "/") if em else path
-    r = D.recipe(document=st["document"], resource=st["resource"], source=src, area=area,
-                 level=f"up:{to}")
-    drop_tiles(context, got["drop"])
-    load_tiles(context, path, got["load"], D.cache_folder(em, r), recipe=r["key"], document=r["document"])
+    r, folder = _make_recipe(context, st, area, f"up:{to}")
+    load_tiles(context, path, got["load"], folder, recipe=r["key"], document=r["document"],
+               resource=st["resource"])
+    drop_tiles(context, got["drop"], path)
     st["cut"] = got["cut"]
     put_state(context, st)
     return {"loaded": len(got["load"]), "dropped": len(got["drop"])}
@@ -611,12 +695,23 @@ def regenerate(context, r: Dict[str, Any], *, tileset_path: str = "") -> Dict[st
     if r.get("kind") == "crop":
         return crop_into_cache(context, path, r["area"], r.get("resolution") or D.CROP_DEFAULT_M,
                                document=r.get("document") or "", resource=r.get("resource") or "")
-    tree, _rb = open_tileset(path)
+    from . import ghost
+    if not os.path.exists(path):
+        # EMT-H · the tileset is only in the room: its tiles, read by parts
+        graph = _graph(context)
+        node = graph.find_node_by_id(r.get("resource") or "") if graph is not None else None
+        path = (ghost.source_of(_node_data(node)) if node is not None else "") or path
+    if is_room_source(path):
+        em = ghost.cache_root(context)
+        tree = ghost.settle(ghost.store_for(path), lambda t: D.plan_tiles(t, r)["cut"])
+    else:
+        tree, _rb = open_tileset(path)
     got = D.plan_tiles(tree, r)
     st = get_state(context)
     if st["kind"] == "tileset" and st["source"] == path and st["cut"]:
-        drop_tiles(context, st["cut"])
-    load_tiles(context, path, got["cut"], D.cache_folder(em, r), recipe=r["key"], document=r.get("document") or "")
+        drop_tiles(context, st["cut"], path)
+    load_tiles(context, path, got["cut"], D.cache_folder(em, r), recipe=r["key"], document=r.get("document") or "",
+               resource=r.get("resource") or "")
     st.update(kind="tileset", source=path, document=r.get("document") or "", resource=r.get("resource") or "",
               cut=got["cut"], recipes=[r])
     put_state(context, st)
@@ -914,7 +1009,7 @@ def _operator_classes():  # pragma: no cover — bpy
 
         def draw(self, context):
             col = self.layout.column()
-            st = get_state(context)
+            st = follow_selection(context)
             area, frm = detail_area(context, self.pad)
             a = area or [0] * 6
             said = {"box": "the detail box selected", "last_box": "the last detail box",
@@ -938,7 +1033,7 @@ def _operator_classes():  # pragma: no cover — bpy
                 col.label(text=p["say"], icon="MEMORY" if p["ok"] else "ERROR")
 
         def execute(self, context):
-            st = get_state(context)
+            st = follow_selection(context)
             area = detail_area(context, self.pad)[0]
             try:
                 if st["kind"] == "tileset":
@@ -982,7 +1077,7 @@ def _operator_classes():  # pragma: no cover — bpy
         to: EnumProperty(name="Up to", items=UP, default="previous")  # type: ignore
 
         def invoke(self, context, event):
-            if get_state(context)["kind"] != "tileset":
+            if follow_selection(context)["kind"] != "tileset":
                 self.report({"WARNING"}, "Less detail works on a tileset's light set; delete a crop by hand")
                 return {"CANCELLED"}
             return context.window_manager.invoke_props_dialog(self)
