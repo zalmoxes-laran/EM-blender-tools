@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed — The tileset preview without the geoid grid (MICRO EMT-K, 28 December 2026)
+- Without the EGM2008 grid (`us_nga_egm08_25.tif`) on this computer, a tileset whose heights must be converted is no longer refused: its preview arrives with the heights of the file and says so. «Height uncertain: ellipsoidal heights not converted to orthometric (EGM2008 grid not found on this computer). It can be tens of metres off (about 44 m at Templu Mare).» is on its card in Files, in its properties (`em_height_uncertain`, `em_height_warning`), in the Log and in the report of Sync; its row in Files ends with «height uncertain».
+- When the grid is there, the next Sync, «More detail here» or «Less detail» moves an uncertain preview to the right height and removes the warning, downloading nothing for the correction. The previews not marked uncertain are not touched.
+- A grid put in PROJ's folder while Blender is open is found without restarting. It is still looked for on the disk only.
+- «More detail here» does not put finer tiles at heights not converted beside tiles already converted: it is refused, with the reason.
+
+### Tests — MICRO EMT-K
+- `test_ghost.py`: without the grid (heights as they are, warning), then with it (moved = placed again, within 1 cm).
+- `blender_regression_ghost.py`: GH11, in a Blender of its own whose PROJ has no grid, then has it; `EMT_WHEELS` for a Blender without pyproj (5.3).
+
 ### Changed — The tileset preview at the height EMStudio declares (MICRO EMT-J, 28 December 2026)
 - What MICRO EMT-H called the ghost is now the «Tileset preview (coarsest level)» in Files, in the Log and on the object (`<name>·preview`). It is no longer half transparent: it looks like any other model. The mark that keeps it out of proxies, RMs, exports and uploads is the same (`em_ghost`).
 - Its heights follow the two declarations of EMStudio: `ecef_heights` of the tileset (not declared = ellipsoidal) and `vertical_reference` of the study (orthometric unless it says ellipsoidal). When they differ, the EGM2008 undulation is subtracted or added. The object and its card in Files say how they were read: «heights: ellipsoidal → orthometric (EGM2008, −44.4 m)».
