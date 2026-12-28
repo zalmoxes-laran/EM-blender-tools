@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed — The tileset preview at the height EMStudio declares (MICRO EMT-J, 28 December 2026)
+- What MICRO EMT-H called the ghost is now the «Tileset preview (coarsest level)» in Files, in the Log and on the object (`<name>·preview`). It is no longer half transparent: it looks like any other model. The mark that keeps it out of proxies, RMs, exports and uploads is the same (`em_ghost`).
+- Its heights follow the two declarations of EMStudio: `ecef_heights` of the tileset (not declared = ellipsoidal) and `vertical_reference` of the study (orthometric unless it says ellipsoidal). When they differ, the EGM2008 undulation is subtracted or added. The object and its card in Files say how they were read: «heights: ellipsoidal → orthometric (EGM2008, −44.4 m)».
+- The EGM2008 grid (`us_nga_egm08_25.tif`) is looked for on this computer only: PROJ's own folders (where EMStudio's is), `PROJ_DATA`, the system's. Without it a tileset whose heights must be converted is not placed; the Log and its card in Files say why.
+- An undeclared tileset that would lie wholly under the sea is said to be doubtful, as EMStudio does.
+
+### Fixed — MICRO EMT-J
+- The preview of the large Templu Mare tilesets was 44 m above the proxies.
+- A tileset whose frame says EPSG:4978 was read as a file with shifted coordinates.
+
+### Tests — MICRO EMT-J
+- `test_ghost.py`: the declared cases against `em_gis.relocate_true_ecef` of the EMStudio checkout, within 1 cm; the missing grid; the doubt.
+- `blender_regression_ghost.py`: GH10 (the four combinations), GH9 against the real proxies (`EMT_J_PROXIES`), the opaque material.
+
 ### Added — The sums before a download (MICRO EMT-I, 28 December 2026)
 - Before a download one line says what it costs: «This room: 9.1 GB · already here: 8.8 GB · to download: 0.3 GB · free on the disk: 192 GB». It counts the files Blender needs (a tileset as its ghost), not the whole room; «already here» is what is in the scene, in a model's library, or in a file on this computer. «Download» (Files) and «Sync the scene…» open a dialog with it when there is something to download; «Compose a .blend from the graph…» has it in its dialog; the geometry brought at the entry in a room says it in the Log. «Bring the models of this study» says it too, and still downloads nothing.
 - When the disk does not hold it nothing is begun, and less is proposed: «Light levels» (of a model with levels only the lightest) or «Proxies and ghosts». 1 GB is always kept free, and every single file asks the disk again before it is written.
