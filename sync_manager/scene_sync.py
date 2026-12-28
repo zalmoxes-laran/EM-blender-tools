@@ -282,6 +282,7 @@ def read_models(context, graph) -> List[Dict[str, Any]]:  # pragma: no cover —
     import bpy  # type: ignore
     from .bring import _already_published, scene_models
     from .scene_check import PROP_ONLY_HERE
+    from .ghost import is_ghost
 
     out = []
     models = list(scene_models(context, graph))
@@ -292,7 +293,7 @@ def read_models(context, graph) -> List[Dict[str, Any]]:  # pragma: no cover —
     listed = {m["object"] for m in models}
     for obj in bpy.data.objects:
         rid = str(obj.get(PROP_RESOURCE) or "")
-        if obj.name in listed or not rid or graph.find_node_by_id(rid) is None:
+        if is_ghost(obj) or obj.name in listed or not rid or graph.find_node_by_id(rid) is None:
             continue
         if obj.get("em_asset_id"):
             continue                    # an asset's library object: its versions

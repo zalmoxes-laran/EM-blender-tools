@@ -63,6 +63,10 @@ def is_rm_candidate(obj) -> bool:
     """
     if obj is None:
         return False
+    # EMT-H · the ghost of a tileset is not a model
+    from ..sync_manager.ghost import is_ghost
+    if is_ghost(obj):
+        return False
     if obj.type in ('MESH', 'CURVE'):
         return True
     if obj.type == 'EMPTY' and obj.instance_type != 'COLLECTION':

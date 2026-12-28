@@ -122,6 +122,9 @@ def make_proxy(context, graph, obj, unit_id: str) -> Dict[str, Any]:  # pragma: 
     node = graph.find_node_by_id(unit_id) if graph is not None else None
     if node is None:
         return {"ok": False, "error": f"{unit_id} is not a unit of this graph"}
+    from .ghost import is_ghost, refusal
+    if is_ghost(obj):
+        return {"ok": False, "error": refusal(obj)}
     name = node_name_to_proxy_name(node.name, context=context, graph=graph)
     other = bpy.data.objects.get(name)
     if other is not None and other is not obj:

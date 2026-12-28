@@ -195,6 +195,7 @@ def scene_models(context, graph) -> List[Dict[str, str]]:
     Never an object marked «only here». → `[{object, target}]`."""
     import bpy  # type: ignore
     from . import commands
+    from .ghost import is_ghost
     from .scene_check import PROP_ONLY_HERE
 
     out, seen = [], set()
@@ -203,14 +204,14 @@ def scene_models(context, graph) -> List[Dict[str, str]]:
         node_id = getattr(item, "node_id", "") or ""
         if obj is None or not node_id or graph.find_node_by_id(node_id) is None:
             continue
-        if obj.get(PROP_ONLY_HERE) or obj.name in seen:
+        if obj.get(PROP_ONLY_HERE) or is_ghost(obj) or obj.name in seen:
             continue
         seen.add(obj.name)
         out.append({"object": obj.name, "target": node_id, "kind": "RM"})
     for unit_id in commands.scene_proxy_units(context, graph):
         node = graph.find_node_by_id(unit_id)
         obj = commands._proxy_object_for(node.name, context, graph) if node else None
-        if obj is None or obj.get(PROP_ONLY_HERE) or obj.name in seen:
+        if obj is None or obj.get(PROP_ONLY_HERE) or is_ghost(obj) or obj.name in seen:
             continue
         seen.add(obj.name)
         out.append({"object": obj.name, "target": unit_id, "kind": "proxy"})

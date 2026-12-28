@@ -982,8 +982,14 @@ def check_libraries(graph, *, room: Optional[str], download: bool,
                               "fetched_levels": [], "per_asset": []}
     reasons = set()
     records = summary.get("resident") or []
+    from .ghost import is_tileset
     for asset_id in versioned_assets(records):
-        versions = api.versions_of(graph, asset_id)
+        # EMT-H · a tileset is not a level of a library, and is never fetched
+        # whole: the asset's meshes only
+        versions = [v for v in api.versions_of(graph, asset_id)
+                    if not is_tileset(getattr(graph.find_node_by_id(v.get("id")), "data", None) or v)]
+        if not versions:
+            continue
         links = api.inherited_links(graph, asset_id)
         facet = (links.get("facets") or [{}])[0]
         base = _base_name(facet, versions[0])
@@ -1116,6 +1122,8 @@ def add_version_from_mesh(graph, obj, mesh, *, level: str = "", purpose: str = "
     the graph; a result without ``ok`` cancels it (a version is not born
     without its stamp). The receipt goes on the version's node."""
     from s3dgraphy import api
+    from .ghost import refuse
+    refuse(obj)
     if not hasattr(api, "add_version"):
         raise RuntimeError("this Blender's s3dgraphy has no asset versions "
                            "(api.add_version): it needs 1.6.0.dev34 or later")
@@ -1724,7 +1732,9 @@ def _operator_classes():  # pragma: no cover — bpy
         act = context.active_object
         objs = [o for o in (getattr(context, "selected_objects", None) or [])
                 if o is not None and o.type == "MESH"]
-        if act is not None and act.type == "MESH":
+        from .ghost import is_ghost
+        objs = [o for o in objs if not is_ghost(o)]
+        if act is not None and act.type == "MESH" and not is_ghost(act):
             objs = [act] + [o for o in objs if o != act]
         return objs
 

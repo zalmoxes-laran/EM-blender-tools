@@ -489,6 +489,14 @@ def _operator_classes():  # pragma: no cover — bpy
             token = room_cfg._session.get("token")
             rows = [r for r in ULTIMI["results"] if r["state"] == "on_node"
                     and (not self.resource_id or r["id"] == self.resource_id)]
+            if not self.resource_id:
+                # EMT-H · a tileset is taken whole only when its own row asks
+                from .ghost import is_tileset
+                every, rows = rows, [r for r in rows if not is_tileset(
+                    _data(graph.find_node_by_id(r["id"])))]
+                if len(every) > len(rows):
+                    self.report({"INFO"}, f"{len(every) - len(rows)} tileset(s) not downloaded whole: "
+                                          f"«Download» on a tileset's own row takes it")
             kept = 0
             for r in rows:
                 hexd = (r.get("sha256") or "").split(":")[-1]

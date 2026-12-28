@@ -695,8 +695,10 @@ def proxy_targets(context, graph, *, selected_only: bool):  # pragma: no cover �
     names = list(units)
     code = _code(graph)
     out, seen = [], set()
+    from .ghost import is_ghost
     pool = (list(context.selected_objects) if selected_only
             else [o for o in bpy.data.objects if o.type == "MESH"])
+    pool = [o for o in pool if not is_ghost(o)]     # EMT-H · never a proxy
     if selected_only:
         for obj in pool:
             if obj.type != "MESH":
@@ -723,6 +725,8 @@ def export_proxy_glb(context, obj, path: str) -> None:  # pragma: no cover — b
     coordinates, its modifiers applied, no materials' images, a glb. The
     object is made visible and selectable for the export and put back."""
     bpy = _bpy()
+    from .ghost import refuse
+    refuse(obj)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     selected = list(context.selected_objects)
     active = context.view_layer.objects.active

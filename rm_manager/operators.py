@@ -1716,6 +1716,13 @@ class RM_OT_promote_to_rm(Operator):
                 self.report({'ERROR'}, "No mesh objects or valid collections selected")
                 return {'CANCELLED'}
 
+        # EMT-H · the ghost of a tileset is not a model: it is never an RM
+        from ..sync_manager.ghost import is_ghost
+        selected_objects = [o for o in selected_objects if not is_ghost(o)]
+        if not selected_objects:
+            self.report({'ERROR'}, "Only ghosts selected: the footprint of a tileset is not a model")
+            return {'CANCELLED'}
+
         epochs = scene.em_tools.epochs
         # Verifica che ci sia un'epoca attiva
         if epochs.list_index < 0 or not epochs.list:

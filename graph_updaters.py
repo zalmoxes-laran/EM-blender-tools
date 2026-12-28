@@ -96,6 +96,7 @@ def update_semantic_shapes(graph):
     migra in lettura e che questa funzione, prima, riscriveva a ogni click.
     """
     from .proxy_chain import ensure_unit_proxy, migrate_old_proxies
+    from .sync_manager.ghost import is_ghost
 
     print("\n--- Updating Semantic Shapes ---")
 
@@ -112,7 +113,7 @@ def update_semantic_shapes(graph):
     stratigraphic_nodes = [node for node in graph.nodes
                           if isinstance(node, StratigraphicNode)]
     mesh_objects = [obj for obj in bpy.data.objects
-                   if obj.type == 'MESH']
+                   if obj.type == 'MESH' and not is_ghost(obj)]
 
     created = 0
     kept = 0
@@ -147,11 +148,14 @@ def update_representation_models(graph):
     """Updates representation model nodes in the graph based on scene objects."""
     print("\n--- Updating Representation Models ---")
 
-    # Cerca sia oggetti mesh che oggetti vuoti con tileset_path
+    # Cerca sia oggetti mesh che oggetti vuoti con tileset_path; mai il
+    # fantasma di un tileset (EMT-H): è un ingombro, non un modello
+    from .sync_manager.ghost import is_ghost
     objects_to_check = [
         obj for obj in bpy.data.objects
-        if (obj.type == 'MESH' and len(obj.EM_ep_belong_ob) > 0) or
-           ("tileset_path" in obj and obj.get("tileset_path"))
+        if not is_ghost(obj) and (
+            (obj.type == 'MESH' and len(obj.EM_ep_belong_ob) > 0) or
+            ("tileset_path" in obj and obj.get("tileset_path")))
     ]
 
     # ✅ OPTIMIZATION: Pre-build epoch lookup dict to avoid O(n²) nested loop

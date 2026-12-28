@@ -1088,6 +1088,10 @@ def update_object(context, graph, obj, em_folder: str, *, project_folder: str = 
     entry = next((dict(e, asset_id=asset) for e in versions_of(graph, asset) if e.get("id") == rid), None)
     if entry is None:
         raise RuntimeError(f"{obj.name}: {rid} is not a version of its asset")
+    from .ghost import is_tileset
+    if is_tileset(getattr(graph.find_node_by_id(rid), "data", None) or entry):
+        # EMT-H · a mesh is never replaced by a tileset, nor one downloaded for it
+        raise RuntimeError(f"{obj.name}: the last version is a tileset, the mesh stays")
     project_folder = project_folder or os.path.dirname(em_folder)
     if resolved is None:
         from . import file_states

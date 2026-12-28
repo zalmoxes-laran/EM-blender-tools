@@ -457,8 +457,9 @@ def selection(context, scope: str):  # pragma: no cover — bpy
             objs = [bpy.data.objects.get(e.name) for e in c.mesh_names]
             objs = [o for o in objs if o is not None and o.type == "MESH"]
             return objs, (c.label or c.doc_name or act.name), c
-    objs = [o for o in context.selected_objects if o.type == "MESH"]
-    if act is not None and act.type == "MESH" and act not in objs:
+    from .ghost import is_ghost
+    objs = [o for o in context.selected_objects if o.type == "MESH" and not is_ghost(o)]
+    if act is not None and act.type == "MESH" and act not in objs and not is_ghost(act):
         objs.insert(0, act)
     if not objs:
         return [], "", None

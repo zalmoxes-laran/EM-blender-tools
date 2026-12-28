@@ -311,6 +311,8 @@ def _export_gltf(obj, context) -> bytes:
 
     import bpy  # type: ignore
 
+    from .ghost import refuse
+    refuse(obj)                   # EMT-H · a tileset's footprint never goes up
     selected = list(context.selected_objects)
     active = context.view_layer.objects.active
     tmp = os.path.join(tempfile.mkdtemp(prefix="em-promote-"), "asset.glb")
@@ -407,6 +409,9 @@ def promote_model(target: str, params: Dict[str, Any], context,
     if obj is None:
         return {"ok": False,
                 "error": f"no object in this scene holds the model of '{target}'"}
+    from .ghost import is_ghost, refusal
+    if is_ghost(obj):
+        return {"ok": False, "error": refusal(obj)}
 
     node = graph.find_node_by_id(target)
     is_resource = getattr(node, "node_type", None) == "resource"
