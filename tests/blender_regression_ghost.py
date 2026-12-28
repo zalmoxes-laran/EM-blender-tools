@@ -21,7 +21,10 @@ with a KTX2 texture), ``RM_levels`` (meshes with levels, and a tileset),
 * GH5 the ghost is no proxy, no RM, no file, no upload, even named as a unit;
 * GH6 «Download» of everything leaves the tilesets on the node;
 * GH7 «More detail here» starts from the ghost, and its tiles stay ghosts;
-* GH9 a real tileset, by ``EMT_H_REAL=<path of a .3tz>`` (read only).
+* GH10 (EMT-J) the heights follow `ecef_heights` of the tileset and
+  `vertical_reference` of the study;
+* GH9 a real tileset, by ``EMT_H_REAL=<path of a .3tz>`` (read only); with
+  ``EMT_J_PROXIES=<folder of glb>`` it must lie at the height of the proxies.
 
 Exit 1 when a case is DIFETTO.
 """
@@ -275,6 +278,16 @@ def ghosts():
     return [o for o in bpy.data.objects if G.is_ghost(o)]
 
 
+#: EARTH is 457.197 m above the ellipsoid, 412.6 above the EGM2008 geoid
+ELLIPSOIDAL, ORTHOMETRIC = 457.2, 412.6
+
+
+def see_through(mat):
+    nodes = mat.node_tree.nodes if mat.node_tree else ()
+    return (mat.surface_render_method == "BLENDED" or mat.diffuse_color[3] < 1
+            or any(n.type == "BSDF_TRANSPARENT" for n in nodes))
+
+
 def span(objs):
     pts = [o.matrix_world @ v.co for o in objs if o.type == "MESH" for v in o.data.vertices]
     return [[round(f(p[i] for p in pts), 2) for i in range(3)] for f in (min, max)]
@@ -306,17 +319,17 @@ def gh1():
     seen = {"names": [o.name for o in gg], "sent": SENT.get(ref), "requests": ASKED.get(ref),
             "whole": size_of(ref), "span": span(gg),
             "marks": [(o.get(G.PROP_GHOST), o.get(G.PROP_CHECK)) for o in gg],
-            "materials": [(m.name, m.surface_render_method) for o in gg for m in o.data.materials],
+            "materials": [(m.name, m.surface_render_method, see_through(m)) for o in gg for m in o.data.materials],
             "tally": SC.counts_line(rep), "sentences": SC.sentences(rep)}
     lo, hi = seen["span"]
     ok = (len(gg) == 1 and gg[0].name.endswith(G.SUFFIX) and gg[0].get(G.PROP_GHOST) == G.SAID
           and "not verified" in gg[0][G.PROP_CHECK] and "KTX2" in gg[0][G.PROP_CHECK]
-          and G.SAID_HEIGHT in gg[0][G.PROP_CHECK]
+          and "heights: ellipsoidal (not declared) → orthometric (EGM2008, −44." in gg[0][G.PROP_CHECK]
           and 0 < seen["sent"] < seen["whole"] / 10
-          and all(abs(v) < 200 for v in lo[:2] + hi[:2]) and 300 < lo[2] < hi[2] < 900
+          and all(abs(v) < 200 for v in lo[:2] + hi[:2]) and abs((lo[2] + hi[2]) / 2 - ORTHOMETRIC) < 0.5
           and all(38 < b - a < 75 for a, b in zip(lo, hi))
-          and all(m == "BLENDED" for _n, m in seen["materials"]))
-    case("GH1", "solo tileset: arriva il fantasma, letto in parte e al suo posto", ok, seen)
+          and gg[0].color[3] == 1.0 and not any(see for *_x, see in seen["materials"]))
+    case("GH1", "solo tileset: arriva l'anteprima, letta in parte, al suo posto e opaca", ok, seen)
 
 
 def gh2():
@@ -342,7 +355,7 @@ def gh4():
     card = G.lines(C.scene.objects, ["tiles_3tz"])
     case("GH4", "Files lo dice a parole",
          any(G.SAID in x for x in card) and any("not verified" in x for x in card)
-         and [v for v in tags.values() if "ghost" in v] == ["ghost in the scene"],
+         and [v for v in tags.values() if "preview" in v] == ["tileset preview in the scene"],
          {"card": card, "tags": tags})
 
 
@@ -398,6 +411,57 @@ def gh7():
     case("GH7", "«More detail here» parte dal fantasma; i suoi tile restano fuori", ok, seen)
 
 
+def gh10():
+    tiles = g.find_node_by_id("tiles_3tz").data
+    seen = {}
+    for has, wants, z in (("orthometric", None, ELLIPSOIDAL), ("ellipsoidal", "orthometric", ORTHOMETRIC),
+                          ("ellipsoidal", "ellipsoidal", ELLIPSOIDAL),
+                          ("orthometric", "ellipsoidal", 2 * ELLIPSOIDAL - ORTHOMETRIC)):
+        for o in ghosts():
+            bpy.data.objects.remove(o)
+        tiles["ecef_heights"] = has
+        GEO.data["vertical_reference"] = wants
+        SC.check_scene(C, g, download=True)
+        gg = ghosts()
+        lo, hi = span(gg)
+        seen[f"{has} in {wants}"] = {"z": (lo[2] + hi[2]) / 2, "wanted": z, "said": gg[0][G.PROP_CHECK]}
+    tiles.pop("ecef_heights")
+    GEO.data.pop("vertical_reference")
+    case("GH10", "le quote seguono le due dichiarazioni di EMStudio",
+         all(abs(v["z"] - v["wanted"]) < 0.5 and "heights: " in v["said"] for v in seen.values()), seen)
+
+
+def over_the_ground(gg):
+    """The proxies of EMT_J_PROXIES (read and removed again) on the preview:
+    their span, and how far each base is above the surface straight under or
+    over its centre (median, and how many meet it)."""
+    from mathutils import Vector
+    from mathutils.bvhtree import BVHTree
+    before = set(bpy.data.objects)
+    for path in sorted(glob.glob(os.path.join(os.environ.get("EMT_J_PROXIES") or "/nowhere", "*.glb"))):
+        bpy.ops.import_scene.gltf(filepath=path)
+    C.view_layer.update()
+    new = [o for o in bpy.data.objects if o not in before]
+    if not new:
+        return None
+    verts, faces = [], []
+    for o in (o for o in gg if o.type == "MESH"):
+        n = len(verts)
+        verts += [o.matrix_world @ v.co for v in o.data.vertices]
+        faces += [[n + i for i in f.vertices] for f in o.data.polygons]
+    ground, gaps = BVHTree.FromPolygons(verts, faces), []
+    for o in (o for o in new if o.type == "MESH"):
+        lo, hi = span([o])
+        hit = ground.ray_cast(Vector(((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, 2000)), Vector((0, 0, -1)))[0]
+        if hit is not None:
+            gaps.append(round(lo[2] - hit.z, 2))
+    got = {"span": span(new), "met": len(gaps), "median": sorted(gaps)[len(gaps) // 2] if gaps else None,
+           "gaps": sorted(gaps)}
+    for o in new:
+        bpy.data.objects.remove(o)
+    return got
+
+
 def gh9():
     if not os.path.isfile(REAL):
         case("GH9", "un tileset vero", True, {}, "EMT_H_REAL non dato")
@@ -415,16 +479,20 @@ def gh9():
             "why_not": rep.get("why_not"), "objects": [o.name for o in gg]}
     if gg:
         seen.update(span=span(gg), faces=sum(len(o.data.polygons) for o in gg if o.type == "MESH"),
-                    check=[o.get(G.PROP_CHECK) for o in gg])
+                    check=[o.get(G.PROP_CHECK) for o in gg], proxies=over_the_ground(gg))
     case("GH9", "un tileset vero: pochi KB, vicino all'origine della scena",
          bool(gg) and seen["sent"] < 2_000_000
-         and all(abs(v) < 500 for v in seen["span"][0][:2] + seen["span"][1][:2]), seen)
+         and all(abs(v) < 500 for v in seen["span"][0][:2] + seen["span"][1][:2])
+         # EMT-J · at the height of the proxies, not 44 m above
+         and (not seen["proxies"] or seen["proxies"]["met"] > 0 and abs(seen["proxies"]["median"]) < 2)
+         and ("TempluMare_2013" not in REAL or abs(seen["span"][0][2] - 490.0) < 0.5), seen)
 
 
 META = {"started": time.strftime("%Y-%m-%d %H:%M:%S"), "blender": bpy.app.version_string,
         "s3dgraphy": getattr(s3dgraphy, "__version__", "?"), "work": WORK}
 for code, fn in (("GH8", gh8), ("GH1", gh1), ("GH2", gh2), ("GH3", gh3), ("GH4", gh4), ("GH5", gh5),
-                 ("GH6", gh6), ("GH7", gh7), ("GH9", gh9)):
+                 ("GH6", gh6), ("GH7", gh7), ("GH10", gh10),
+                 ("GH9", gh9)):
     run(code, fn.__name__, fn)
 SERVER.shutdown()
 tally = {}

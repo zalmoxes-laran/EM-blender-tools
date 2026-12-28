@@ -296,14 +296,14 @@ def test_materialise_never_fetches_a_tileset_whole():
     def bring(_g, record):
         brought.append(record["resource_id"])
         objects.append({ghost.PROP_GHOST: ghost.SAID, ghost.PROP_OF: record["resource_id"]})
-        return {"objects": ["RM_tiles·ghost"], "check": "read in part", "read": 1, "whole": 9}
+        return {"objects": ["RM_tiles·preview"], "check": "read in part", "read": 1, "whole": 9}
 
     g = graph()
     report = materialise.materialise(g, fetch=fetch, importer=lambda p: [type("O", (dict,), {"name": "m"})()],
                                      objects=[], bring_ghost=bring)
     assert brought == ["t1"] and fetched == ["sha256:" + hashlib.sha256(b"m2").hexdigest()]
     assert len(report["materialised"]) == 2 and len(report["ghosts"]) == 1
-    assert "1 materialised" in materialise.summarise(report) and "ghost" in materialise.summarise(report)
+    assert "1 materialised" in materialise.summarise(report) and "1 tileset preview(s)" in materialise.summarise(report)
     again = materialise.materialise(g, fetch=fetch, importer=lambda p: [], objects=objects, bring_ghost=bring)
     assert brought == ["t1"] and any(r.get("ghost") for r in again["reused"])
 
@@ -325,9 +325,11 @@ def test_only_the_entry_point_on_the_node_is_said(node):
 def test_the_card_says_it_in_words():
     o = {ghost.PROP_GHOST: ghost.SAID, ghost.PROP_OF: "t1", ghost.PROP_CHECK: "read in part, digest of the file not verified"}
     said = ghost.lines([o, o, {}], ["t1"])
-    assert said == ["In the scene: footprint of the tileset, not the model",
+    assert said == ["In the scene: Tileset preview (coarsest level)",
                     "read in part, digest of the file not verified"]
     assert ghost.lines([o], ["other"]) == []
+    o[ghost.PROP_CHECK] += "; heights: orthometric, as the study's"
+    assert ghost.lines([o], ["t1"])[2:] == ["heights: orthometric, as the study's"], "a line of its own"
 
 
 # ── the place ────────────────────────────────────────────────────────────────
@@ -352,6 +354,144 @@ def test_a_geocentric_tileset_wants_an_epsg_and_lands_in_the_scene(node):
     box = tree["nodes"][cut[0]]["aabb"]
     centre = [(box[i] + box[i + 3]) / 2 for i in range(3)]
     assert all(abs(v) < 1000 for v in centre), centre
+
+
+# ── the heights (MICRO EMT-J): what EMStudio declares, as EMStudio reads it ──
+
+#: metres on the ground at Templu Mare: east, north, up → EPSG:4978
+def _enu(lon=22.7896, lat=45.5177, h=534.0):
+    import math
+    from pyproj import Transformer
+    o = Transformer.from_crs(4979, 4978, always_xy=True).transform(lon, lat, h)
+    a, b = math.radians(lon), math.radians(lat)
+    return [-math.sin(a), math.cos(a), 0, 0, -math.sin(b) * math.cos(a), -math.sin(b) * math.sin(a), math.cos(b), 0,
+            math.cos(b) * math.cos(a), math.cos(b) * math.sin(a), math.sin(b), 0, *o, 1]
+
+
+VOLUME = {"box": [5, -3, 2, 60, 0, 0, 0, 50, 0, 0, 0, 12]}
+SCENE = {"epsg": "3844", "shift_x": 327372.56, "shift_y": 448682.65, "shift_z": 0}
+
+
+class _Root:
+    """The least `place` asks of a store."""
+    root, placed, transform, heights = "tileset.json", None, None, ""
+
+    def __init__(self, transform, volume=VOLUME):
+        self.doc = json.dumps({"root": {"transform": transform, "boundingVolume": volume}}).encode()
+
+    def read(self, _path):
+        return self.doc
+
+
+@pytest.fixture
+def grid():
+    pytest.importorskip("pyproj")
+    try:
+        return ghost.geoid_undulation(22.7896, 45.5177)
+    except ghost.GhostError as exc:
+        pytest.skip(str(exc))
+
+
+@pytest.fixture
+def em_gis(grid, monkeypatch):
+    path = _REPO.parent / "EMStudio" / "tools" / "em_gis.py"
+    if not path.is_file():
+        pytest.skip("no EMStudio checkout beside this one")
+    monkeypatch.setattr(sys, "dont_write_bytecode", True)          # read only
+    monkeypatch.syspath_prepend(str(path.parent))
+    spec = importlib.util.spec_from_file_location("_emstudio_em_gis", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.parametrize("tiles, study, sign, words", [
+    ("ellipsoidal", "orthometric", -1, "heights: ellipsoidal → orthometric (EGM2008, −44."),
+    (None, None, -1, "heights: ellipsoidal (not declared) → orthometric (EGM2008, −44."),
+    ("orthometric", "orthometric", 0, "heights: orthometric, as the study's"),
+    ("ellipsoidal", "ellipsoidal", 0, "heights: ellipsoidal, as the study's"),
+    ("orthometric", "ellipsoidal", 1, "heights: orthometric → ellipsoidal (EGM2008, +44."),
+])
+def test_the_heights_are_those_of_emstudio(em_gis, tiles, study, sign, words):
+    from s3dgraphy.geometry.frame import volume_points
+    from s3dgraphy.resources.detail import apply
+    root = _Root(_enu())
+    ghost.place(root, SCENE, "EPSG:1645", None, tiles, study)
+    ref = em_gis.relocate_true_ecef(_enu(), VOLUME, {"crs": "EPSG:3844", "shift": [327372.56, 448682.65, 0]},
+                                    datum_operation="EPSG:1645", ecef_heights=tiles)
+    assert ref["ok"], ref
+    und = ref["geoid"]["undulation_m"]
+    assert 44 < und < 45
+    # EMStudio's road always ends orthometric: for an ellipsoidal study its
+    # answer is taken there with its own undulation
+    more = und if study == "ellipsoidal" else 0.0
+    for p in [(5, -3, 2), *volume_points(VOLUME, 3)]:
+        mine, theirs = apply(root.transform, p), apply(ref["transform"], p)
+        assert abs(mine[2] - theirs[2] - more) < 0.01, (p, mine, theirs)
+        assert abs(mine[0] - theirs[0]) < 0.01 and abs(mine[1] - theirs[1]) < 0.01
+    assert root.heights.startswith(words), root.heights
+    raw = ref["written"]["h"]
+    assert abs(apply(root.transform, (5, -3, 2))[2] - (raw + sign * und)) < 0.01
+
+
+def test_without_the_grid_the_heights_are_refused_not_drawn(monkeypatch):
+    transformer = pytest.importorskip("pyproj.transformer")
+
+    class Nothing:
+        transformers = []
+    monkeypatch.setattr(transformer, "TransformerGroup", lambda *a, **k: Nothing)
+    monkeypatch.setattr(ghost, "_grid_folders", lambda: [])
+    root = _Root(_enu())
+    with pytest.raises(ghost.GhostError, match="EGM2008 grid"):
+        ghost.place(root, SCENE, "EPSG:1645")
+    assert root.transform is None and root.placed is None
+    ghost.place(root, SCENE, "EPSG:1645", None, "orthometric")     # nothing to convert
+    assert root.transform
+
+
+def test_the_grid_is_found_in_another_folder(grid, monkeypatch, tmp_path):
+    import os
+    import pyproj
+    import pyproj.transformer as transformer
+    here = os.path.join(pyproj.datadir.get_user_data_dir(), ghost.GRID)
+    if not os.path.isfile(here):
+        pytest.skip("the grid is not in PROJ's user folder")
+    folder = tmp_path / "with a space"
+    folder.mkdir()
+    (folder / ghost.GRID).symlink_to(here)
+
+    class Nothing:
+        transformers = []
+    monkeypatch.setattr(transformer, "TransformerGroup", lambda *a, **k: Nothing)
+    monkeypatch.setattr(ghost, "_grid_folders", lambda: [str(folder)])
+    assert abs(ghost.geoid_undulation(22.7896, 45.5177)(22.7896, 45.5177) - grid(22.7896, 45.5177)) < 1e-6
+
+
+def test_a_word_that_is_neither_is_refused_and_the_doubt_is_said(grid):
+    with pytest.raises(ghost.GhostError, match="neither"):
+        ghost.heights_rule("geoid", None)
+    low = _Root(_enu(12.485, 41.892, 14.5), {"box": [0, 0, 0, 20, 0, 0, 0, 20, 0, 0, 0, 5]})
+    rome = {"epsg": "6708", "shift_x": 291407, "shift_y": 4640813, "shift_z": 0}
+    ghost.place(low, rome)
+    assert "may be orthometric" in low.heights
+    ghost.place(low, rome, None, None, "ellipsoidal")
+    assert "may be orthometric" not in low.heights, "declared: no doubt"
+
+
+def test_an_earth_frame_is_not_a_shift(grid):
+    a, b = _Root(_enu()), _Root(_enu())
+    ghost.place(a, SCENE, "EPSG:1645")
+    ghost.place(b, SCENE, "EPSG:1645", {"crs": "EPSG:4978", "shift": [0, 0, 0]})
+    assert a.transform == b.transform
+
+
+def test_the_declaration_is_looked_for_where_emstudio_writes_it():
+    g = graph()
+    assert ghost.ecef_heights_of(g, "t1") is None
+    g.find_node_by_id("RM_tiles").data["ecef_heights"] = "ellipsoidal"
+    assert ghost.ecef_heights_of(g, "t1") == "ellipsoidal", "on the model"
+    g.find_node_by_id("t1").data["ecef_heights"] = "orthometric"
+    assert ghost.ecef_heights_of(g, "t1") == "orthometric", "the tileset's own comes first"
 
 
 def test_the_affine_map_touches_the_projection():
