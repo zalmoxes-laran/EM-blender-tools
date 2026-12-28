@@ -59,15 +59,22 @@ jobs:
           mkdir -p wheels/$CP_TAG
 
           # Map GitHub platform to pip platform tags
+          EXTRA_PLATFORM=""
           case "${{ matrix.platform }}" in
             windows-x64)
               PIP_PLATFORM="win_amd64"
               ;;
             macosx-arm64)
               PIP_PLATFORM="macosx_11_0_arm64"
+              # pyproj publishes its cp313 macOS wheels only for newer macOS
+              # (arm64 14.0, x86_64 13.0): without this tag the 5.1+ package
+              # shipped no pyproj and the tileset preview could not be placed
+              # (handoff of the tester chat, 28 Dec 2026). Only pyproj takes it.
+              EXTRA_PLATFORM="macosx_14_0_arm64"
               ;;
             macosx-x64)
               PIP_PLATFORM="macosx_10_13_x86_64"
+              EXTRA_PLATFORM="macosx_13_0_x86_64"
               ;;
             linux-x64)
               PIP_PLATFORM="manylinux2014_x86_64"
@@ -82,9 +89,13 @@ jobs:
             [[ -z "$package" || "$package" =~ ^[[:space:]]*# ]] && continue
 
             echo "Downloading $package for $PIP_PLATFORM ($CP_TAG)..."
+            PLATFORMS=(--platform="$PIP_PLATFORM")
+            if [[ "$package" =~ ^pyproj && -n "${EXTRA_PLATFORM:-}" ]]; then
+              PLATFORMS+=(--platform="$EXTRA_PLATFORM")
+            fi
             pip download "$package" \
               --only-binary=:all: \
-              --platform="$PIP_PLATFORM" \
+              "${PLATFORMS[@]}" \
               --python-version=${{ matrix.python-version }} \
               --implementation=cp \
               --abi=$CP_TAG \
@@ -94,6 +105,9 @@ jobs:
           # List downloaded wheels
           echo "Downloaded wheels:"
           ls -la wheels/$CP_TAG/
+          # pyproj must be there: the tileset preview and the georeference
+          # need it (Blender 5.3 does not carry one of its own)
+          ls wheels/$CP_TAG/pyproj-*.whl
 
       - name: Create platform-specific package
         run: |
