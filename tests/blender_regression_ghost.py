@@ -1,0 +1,438 @@
+"""Regression · the ghost of a Cesium tileset (MICRO EMT-H, 28 Dec 2026).
+
+Offline: the node is a small HTTP server of this process on 127.0.0.1, which
+honours ``Range`` as the real one does and counts every byte it sends. Nothing
+of the user's is opened, saved or deleted: each run works in a new temporary
+folder.
+
+    "/Applications/Blender 520.app/Contents/MacOS/Blender" -b --factory-startup \\
+        --python ~/Documents/GitHub/EM-blender-tools/tests/blender_regression_ghost.py \\
+        -- /tmp/emt-h/ghost.json
+
+Three models: ``RM_tiles`` (a .3tz only, in Earth coordinates, its coarsest tile
+with a KTX2 texture), ``RM_levels`` (meshes with levels, and a tileset),
+``RM_static`` (one mesh, and a tileset). The cases (PASSA / DIFETTO / NP):
+
+* GH8 (first) without an EPSG the ghost is not placed, and it says so;
+* GH1 the first is a ghost: bytes sent for it, name, look, mark, place;
+* GH2 the other two come as meshes, their tilesets are never asked for;
+* GH3 a second Sync brings nothing;
+* GH4 Files says it in words;
+* GH5 the ghost is no proxy, no RM, no file, no upload, even named as a unit;
+* GH6 «Download» of everything leaves the tilesets on the node;
+* GH7 «More detail here» starts from the ghost, and its tiles stay ghosts;
+* GH9 a real tileset, by ``EMT_H_REAL=<path of a .3tz>`` (read only).
+
+Exit 1 when a case is DIFETTO.
+"""
+import glob
+import hashlib
+import http.server
+import importlib
+import io
+import json
+import os
+import struct
+import sys
+import tempfile
+import threading
+import time
+import traceback
+import zipfile
+
+import bpy
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ARGS = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
+WORK = tempfile.mkdtemp(prefix="emt-h-")
+OUT = ARGS[0] if ARGS else os.path.join(WORK, "esiti.json")
+SITE = os.path.join(WORK, "site")
+PKG = os.path.join(WORK, "pkg")
+os.makedirs(SITE)
+os.makedirs(PKG)
+for pattern in ("s3dgraphy-*.whl", "dtcstamp-*.whl"):
+    for whl in glob.glob(os.path.join(REPO, "wheels", "cp313", pattern)):
+        with zipfile.ZipFile(whl) as z:
+            z.extractall(SITE)
+sys.path.insert(0, SITE)
+for name in [n for n in sys.modules if n == "s3dgraphy" or n.startswith("s3dgraphy.")]:
+    del sys.modules[name]
+os.symlink(REPO, os.path.join(PKG, "emtools_wc"))
+sys.path.insert(0, PKG)
+
+import s3dgraphy  # noqa: E402
+from s3dgraphy import api  # noqa: E402
+from s3dgraphy.graph import Graph  # noqa: E402
+from s3dgraphy.multigraph.multigraph import multi_graph_manager  # noqa: E402
+from s3dgraphy.nodes.representation_node import RepresentationModelNode  # noqa: E402
+from s3dgraphy.nodes.stratigraphic_node import StratigraphicUnit  # noqa: E402
+
+addon = importlib.import_module("emtools_wc")
+addon.register()
+
+
+def M(name):
+    return importlib.import_module("emtools_wc." + name)
+
+
+G = M("sync_manager.ghost")
+ROOM = M("sync_manager.room")
+SC = M("sync_manager.scene_check")
+FS = M("sync_manager.file_states")
+FL = M("sync_manager.files_list")
+BD = M("sync_manager.blend_detail")
+PF = M("sync_manager.project_files")
+CMD = M("sync_manager.commands")
+C = bpy.context
+REAL = os.environ.get("EMT_H_REAL", "")
+RESULTS = []
+
+
+def case(code, title, ok, seen, np_reason=""):
+    esito = "NP" if np_reason else ("PASSA" if ok else "DIFETTO")
+    RESULTS.append({"case": code, "title": title, "esito": esito, "seen": seen,
+                    **({"np": np_reason} if np_reason else {})})
+    print(f"[EMT-H] {code} {esito}: {title}")
+    print("        ", json.dumps(seen, default=str)[:1800])
+
+
+def run(code, title, fn):
+    try:
+        fn()
+    except Exception as exc:  # noqa: BLE001
+        case(code, title, False, {"exception": repr(exc), "tb": traceback.format_exc()[-1500:]})
+
+
+# ── the node ─────────────────────────────────────────────────────────────────
+NODE = {}         # digest → bytes, or the path of a file read by parts
+SENT = {}         # digest → bytes sent
+ASKED = {}        # digest → requests
+OTHER = []        # what is not a GET (an upload would be here)
+
+
+class Node(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *_a):
+        pass
+
+    def do_GET(self):
+        ref = self.path.rsplit("/", 1)[-1].replace("%3A", ":").split(":")[-1]
+        data = NODE.get(ref)
+        if data is None:
+            self.send_response(404)
+            self.end_headers()
+            return
+        size = os.path.getsize(data) if isinstance(data, str) else len(data)
+        start, end, code = 0, size - 1, 200
+        want = self.headers.get("Range")
+        if want:
+            a, b = want[len("bytes="):].split("-", 1)
+            start, end = ((int(a), min(int(b or size), size - 1)) if a
+                          else (max(0, size - int(b)), size - 1))
+            code = 206
+        if isinstance(data, str):
+            with open(data, "rb") as fh:
+                fh.seek(start)
+                part = fh.read(end - start + 1)
+        else:
+            part = data[start:end + 1]
+        SENT[ref] = SENT.get(ref, 0) + len(part)
+        ASKED[ref] = ASKED.get(ref, 0) + 1
+        self.send_response(code)
+        self.send_header("Content-Length", str(len(part)))
+        if code == 206:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        self.end_headers()
+        self.wfile.write(part)
+
+    def _write(self):
+        OTHER.append((self.command, self.path))
+        self.send_response(500)
+        self.end_headers()
+
+    do_PUT = do_POST = do_PATCH = do_DELETE = _write
+
+
+SERVER = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Node)
+threading.Thread(target=SERVER.serve_forever, daemon=True).start()
+ROOM._session.update({"base_url": "http://127.0.0.1:%d" % SERVER.server_address[1],
+                      "room_id": "emth-room", "token": "t"})
+FS.node_probe = lambda: (lambda hexd: hexd in NODE)
+FS._personal = lambda base: False
+
+
+def held(data):
+    hexd = hashlib.sha256(data).hexdigest()
+    NODE[hexd] = data
+    return hexd
+
+
+# ── the files ────────────────────────────────────────────────────────────────
+BLEND = os.path.join(WORK, "study", "study.blend")
+os.makedirs(os.path.dirname(BLEND))
+for obj in list(bpy.data.objects):        # the factory scene's cube, camera, light
+    bpy.data.objects.remove(obj)
+
+
+def glb(name, size):
+    bpy.ops.mesh.primitive_cube_add(size=size)
+    obj = C.object
+    obj.name = name
+    path = os.path.join(WORK, name + ".glb")
+    bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", use_selection=True)
+    bpy.data.objects.remove(obj)
+    with open(path, "rb") as fh:
+        return fh.read()
+
+
+def with_ktx2(data):
+    """The same glb, REQUIRING a KTX2 texture, as Templu Mare's tiles do."""
+    n = struct.unpack("<I", data[12:16])[0]
+    js, binc = json.loads(data[20:20 + n]), data[28 + n:]
+    js["bufferViews"].append({"buffer": 0, "byteOffset": len(binc), "byteLength": 16})
+    binc += b"\xabKTX 20\xbb" + b"\0" * 7
+    binc += b"\0" * (-len(binc) % 4)
+    js["buffers"][0]["byteLength"] = len(binc)
+    js.update(images=[{"bufferView": len(js["bufferViews"]) - 1, "mimeType": "image/ktx2"}],
+              textures=[{"extensions": {"KHR_texture_basisu": {"source": 0}}}],
+              materials=[{"pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}}],
+              extensionsUsed=["KHR_texture_basisu"], extensionsRequired=["KHR_texture_basisu"])
+    js["meshes"][0]["primitives"][0]["material"] = 0
+    text = json.dumps(js).encode()
+    text += b" " * (-len(text) % 4)
+    return (struct.pack("<4sII", b"glTF", 2, 28 + len(text) + len(binc))
+            + struct.pack("<I4s", len(text), b"JSON") + text
+            + struct.pack("<I4s", len(binc), b"BIN\0") + binc)
+
+
+#: a point of Templu Mare, in EPSG:4978, and the scene's origin in EPSG:3844
+EARTH = (4127535.0, 1734172.0, 4528177.0)
+GEOREF = {"epsg": "3844", "shift_x": 327372.0, "shift_y": 448682.0, "shift_z": 0.0}
+
+
+def tileset(coarse, fine, seed):
+    """A .3tz of some MB: one coarse tile, 8 finer, ballast nobody asks for."""
+    def box(x, half):
+        return {"box": [x, 0, 0, half, 0, 0, 0, half, 0, 0, 0, half]}
+    files = {"Data/a.glb": coarse}
+    kids = []
+    for i in range(8):
+        files[f"Data/f{i}.glb"] = fine
+        files[f"Data/ballast{i}.glb"] = hashlib.sha256(b"%d-%d" % (seed, i)).digest() * 16384
+        x = i * 5.0 - 17.5
+        kids.append({"boundingVolume": box(0, 2.5), "geometricError": 0, "content": {"uri": f"Data/f{i}.glb"},
+                     "transform": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, 0, 0, 1]})
+    files["tileset.json"] = json.dumps({"asset": {"version": "1.1"}, "geometricError": 90, "root": {
+        "transform": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, *EARTH, 1],
+        "boundingVolume": box(0, 20), "geometricError": 50, "refine": "REPLACE",
+        "content": {"uri": "Data/a.glb"}, "children": kids}}).encode()
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        for name in sorted(files):
+            z.writestr(name, files[name])
+        idx = sorted(((hashlib.md5(i.filename.encode()).digest(), i.header_offset) for i in z.infolist()),
+                     key=lambda r: struct.unpack("<QQ", r[0]))
+        z.writestr("@3dtilesIndex1@", b"".join(d + struct.pack("<Q", o) for d, o in idx))
+    return buf.getvalue()
+
+
+COARSE, FINE = with_ktx2(glb("coarse", 40)), glb("fine", 5)
+TILES = {k: held(tileset(COARSE, FINE, i)) for i, k in enumerate(("tiles", "levels", "static"))}
+MESH = {k: held(glb(k, s)) for k, s in (("lod0", 3), ("lod1", 2), ("static", 4))}
+bpy.ops.wm.save_as_mainfile(filepath=BLEND)
+
+# ── the graph ────────────────────────────────────────────────────────────────
+GID = "emth"
+g = Graph(GID)
+
+
+def res(rid, name, owner, hexd, url, media):
+    api.add_resource(g, resource_id=rid, name=name, kind="3d_model",
+                     files=[{"url": url, "checksum": "sha256:" + hexd}])
+    g.find_node_by_id(rid).data.update({"residency": "resident", "url_type": "3d_model",
+                                        "media_type": media})
+    g.add_edge(f"{owner}_has_linked_resource_{rid}", owner, rid, "has_linked_resource")
+
+
+for rm in ("RM_tiles", "RM_levels", "RM_static"):
+    g.add_node(RepresentationModelNode(rm, name=rm, type="RM", description=""))
+for k in TILES:
+    res(f"{k}_3tz", f"{k} tileset", f"RM_{k}", TILES[k], f"RB/cesium/{k}.3tz", G.MEDIA_3TZ)
+res("levels_mesh", "levels mesh", "RM_levels", MESH["lod0"], "RM/levels.glb", "model/gltf-binary")
+api.add_version(g, "levels_mesh", level="lod1", use=["web"], residency="resident",
+                files=[{"path": "levels_lod1.glb", "url": "RM/levels_lod1.glb",
+                        "checksum": "sha256:" + MESH["lod1"]}])
+res("static_mesh", "static mesh", "RM_static", MESH["static"], "RM/static.glb", "model/gltf-binary")
+g.add_node(StratigraphicUnit("US1", "US1", "a unit"))
+multi_graph_manager.graphs[GID] = g
+entry = C.scene.em_tools.graphml_files.add()
+entry.name = GID
+C.scene.em_tools.active_file_index = 0
+GEO = M("georef_manager.graph_sync").get_geo_node(g)
+
+
+def ghosts():
+    C.view_layer.update()
+    return [o for o in bpy.data.objects if G.is_ghost(o)]
+
+
+def span(objs):
+    pts = [o.matrix_world @ v.co for o in objs if o.type == "MESH" for v in o.data.vertices]
+    return [[round(f(p[i] for p in pts), 2) for i in range(3)] for f in (min, max)]
+
+
+def size_of(ref):
+    return os.path.getsize(NODE[ref]) if isinstance(NODE[ref], str) else len(NODE[ref])
+
+
+def select(obj):
+    bpy.ops.object.select_all(action="DESELECT")
+    obj.select_set(True)
+    C.view_layer.objects.active = obj
+
+
+def gh8():
+    rep = SC.check_scene(C, g, download=True)
+    why = [r["reason"] for r in rep["fetch"]["skipped"] + rep["fetch"]["failed"]]
+    case("GH8", "senza EPSG il fantasma non si piazza, e si dice",
+         not ghosts() and any("no EPSG" in w for w in why), {"why": why})
+
+
+def gh1():
+    GEO.data.update(GEOREF)
+    rep = SC.check_scene(C, g, download=True)
+    gg = ghosts()
+    ref = TILES["tiles"]
+    # the bytes counted by the node, GH8's refused attempt included
+    seen = {"names": [o.name for o in gg], "sent": SENT.get(ref), "requests": ASKED.get(ref),
+            "whole": size_of(ref), "span": span(gg),
+            "marks": [(o.get(G.PROP_GHOST), o.get(G.PROP_CHECK)) for o in gg],
+            "materials": [(m.name, m.surface_render_method) for o in gg for m in o.data.materials],
+            "tally": SC.counts_line(rep), "sentences": SC.sentences(rep)}
+    lo, hi = seen["span"]
+    ok = (len(gg) == 1 and gg[0].name.endswith(G.SUFFIX) and gg[0].get(G.PROP_GHOST) == G.SAID
+          and "not verified" in gg[0][G.PROP_CHECK] and "KTX2" in gg[0][G.PROP_CHECK]
+          and G.SAID_HEIGHT in gg[0][G.PROP_CHECK]
+          and 0 < seen["sent"] < seen["whole"] / 10
+          and all(abs(v) < 200 for v in lo[:2] + hi[:2]) and 300 < lo[2] < hi[2] < 900
+          and all(38 < b - a < 75 for a, b in zip(lo, hi))
+          and all(m == "BLENDED" for _n, m in seen["materials"]))
+    case("GH1", "solo tileset: arriva il fantasma, letto in parte e al suo posto", ok, seen)
+
+
+def gh2():
+    meshes = sorted(o.name for o in bpy.data.objects if o.type == "MESH" and not G.is_ghost(o))
+    seen = {"objects": meshes, "tilesets asked": {k: ASKED.get(TILES[k], 0) for k in ("levels", "static")},
+            "libraries": glob.glob(os.path.join(WORK, "study", "em_cache", "**", "*.blend"), recursive=True)}
+    ok = (len(meshes) == 2 and seen["tilesets asked"] == {"levels": 0, "static": 0}
+          and len(seen["libraries"]) == 1)
+    case("GH2", "mesh con livelli e mesh statica: come oggi, i loro tileset mai chiesti", ok, seen)
+
+
+def gh3():
+    before, n = dict(SENT), len(bpy.data.objects)
+    rep = SC.check_scene(C, g, download=True)
+    case("GH3", "un secondo Sync non porta nulla",
+         SENT == before and len(bpy.data.objects) == n and not rep["only_here"],
+         {"objects": n, "only_here": rep["only_here"], "tally": SC.counts_line(rep)})
+
+
+def gh4():
+    FS.resolve_active(C, g)
+    tags = {i.id: i.tag for i in C.window_manager.em_files}
+    card = G.lines(C.scene.objects, ["tiles_3tz"])
+    case("GH4", "Files lo dice a parole",
+         any(G.SAID in x for x in card) and any("not verified" in x for x in card)
+         and [v for v in tags.values() if "ghost" in v] == ["ghost in the scene"],
+         {"card": card, "tags": tags})
+
+
+def gh5():
+    o = ghosts()[0]
+    name = o.name
+    o.name = "US1"                          # the worst case: named as a unit
+    select(o)
+    no = os.path.join(WORK, "no.glb")
+    seen = {"proxy_targets": [len(PF.proxy_targets(C, g, selected_only=s)) for s in (True, False)],
+            "rm_candidate": M("rm_manager.containers").is_rm_candidate(o),
+            "models_to_send": [str(x) for x in (*M("sync_manager.scene_sync").read_models(C, g),
+                                                *M("sync_manager.bring").scene_models(C, g))]}
+    for what, fn in (("export_proxy_glb", lambda: PF.export_proxy_glb(C, o, no)),
+                     ("export_gltf", lambda: CMD._export_gltf(o, C)),
+                     ("make_proxy", lambda: M("sync_manager.proxy_hook").make_proxy(C, g, o, "US1"))):
+        try:
+            seen[what] = str(fn())
+        except Exception as exc:  # noqa: BLE001
+            seen[what] = f"refused: {exc}"
+    seen["promote"] = CMD.promote_model("US1", {"object": o.name}, C, g)
+    seen["uploads"] = list(OTHER)
+    o.name = name
+    ok = (seen["proxy_targets"] == [0, 0] and not seen["rm_candidate"]
+          and not any("US1" in x for x in seen["models_to_send"])
+          and seen["export_proxy_glb"].startswith("refused") and seen["export_gltf"].startswith("refused")
+          and "'ok': False" in seen["make_proxy"] and not seen["promote"]["ok"]
+          and not OTHER and not os.path.exists(no))
+    case("GH5", "mai un proxy, un RM, un file, un invio", ok, seen)
+
+
+def gh6():
+    before = {k: SENT.get(v, 0) for k, v in TILES.items()}
+    r = bpy.ops.em.files_keep(resource_id="")
+    after = {k: SENT.get(v, 0) for k, v in TILES.items()}
+    case("GH6", "«Download» di tutto lascia i tileset sul nodo", before == after,
+         {"op": str(r), "sent": after})
+
+
+def gh7():
+    o = ghosts()[0]
+    select(o)
+    lo, hi = span([o])
+    before = SENT[TILES["tiles"]]
+    got = BD.do_more(C, [*lo, *hi], "next")
+    gg = ghosts()
+    seen = {"loaded": got["loaded"], "dropped": got["dropped"], "ghosts": len(gg),
+            "sent": SENT[TILES["tiles"]] - before, "span": span(gg), "was": [lo, hi],
+            "said": sorted({x.get(G.PROP_GHOST) for x in gg})}
+    ok = (got["loaded"] == 8 and got["dropped"] == 1 and len(gg) == 8 and seen["sent"] < 200000
+          and all(x.get(G.PROP_OF) == "tiles_3tz" for x in gg)
+          and not PF.proxy_targets(C, g, selected_only=False))
+    case("GH7", "«More detail here» parte dal fantasma; i suoi tile restano fuori", ok, seen)
+
+
+def gh9():
+    if not os.path.isfile(REAL):
+        case("GH9", "un tileset vero", True, {}, "EMT_H_REAL non dato")
+        return
+    ref = hashlib.sha256(REAL.encode()).hexdigest()       # the whole is never read: any id
+    NODE[ref] = REAL
+    g.add_node(RepresentationModelNode("RM_real", name="RM_real", type="RM", description=""))
+    res("real_3tz", "real tileset", "RM_real", ref, "RB/cesium/real.3tz", G.MEDIA_3TZ)
+    GEO.data["datum_operation"] = "EPSG:1645"
+    t = time.time()
+    rep = SC.check_scene(C, g, download=True)
+    gg = [o for o in ghosts() if o.get(G.PROP_OF) == "real_3tz"]
+    seen = {"file": os.path.basename(REAL), "whole": size_of(ref), "sent": SENT.get(ref),
+            "requests": ASKED.get(ref), "seconds": round(time.time() - t, 2),
+            "why_not": rep.get("why_not"), "objects": [o.name for o in gg]}
+    if gg:
+        seen.update(span=span(gg), faces=sum(len(o.data.polygons) for o in gg if o.type == "MESH"),
+                    check=[o.get(G.PROP_CHECK) for o in gg])
+    case("GH9", "un tileset vero: pochi KB, vicino all'origine della scena",
+         bool(gg) and seen["sent"] < 2_000_000
+         and all(abs(v) < 500 for v in seen["span"][0][:2] + seen["span"][1][:2]), seen)
+
+
+META = {"started": time.strftime("%Y-%m-%d %H:%M:%S"), "blender": bpy.app.version_string,
+        "s3dgraphy": getattr(s3dgraphy, "__version__", "?"), "work": WORK}
+for code, fn in (("GH8", gh8), ("GH1", gh1), ("GH2", gh2), ("GH3", gh3), ("GH4", gh4), ("GH5", gh5),
+                 ("GH6", gh6), ("GH7", gh7), ("GH9", gh9)):
+    run(code, fn.__name__, fn)
+SERVER.shutdown()
+tally = {}
+for r in RESULTS:
+    tally[r["esito"]] = tally.get(r["esito"], 0) + 1
+META["tally"] = tally
+os.makedirs(os.path.dirname(OUT), exist_ok=True)
+with open(OUT, "w") as fh:
+    json.dump({"meta": META, "cases": RESULTS}, fh, indent=1, default=str)
+print("[EMT-H] tally:", tally, "→", OUT)
+sys.exit(1 if tally.get("DIFETTO") else 0)
