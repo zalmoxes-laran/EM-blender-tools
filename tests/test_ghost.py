@@ -434,19 +434,63 @@ def test_the_heights_are_those_of_emstudio(em_gis, tiles, study, sign, words):
     assert abs(apply(root.transform, (5, -3, 2))[2] - (raw + sign * und)) < 0.01
 
 
-def test_without_the_grid_the_heights_are_refused_not_drawn(monkeypatch):
+def test_without_the_grid_the_heights_stay_and_the_warning_is_there(monkeypatch):
+    """MICRO EMT-K (E.D., 28 Dec 2026): it arrives, and says it is uncertain;
+    with the grid it goes where it would have gone, and the warning leaves."""
     transformer = pytest.importorskip("pyproj.transformer")
 
     class Nothing:
         transformers = []
     monkeypatch.setattr(transformer, "TransformerGroup", lambda *a, **k: Nothing)
     monkeypatch.setattr(ghost, "_grid_folders", lambda: [])
-    root = _Root(_enu())
-    with pytest.raises(ghost.GhostError, match="EGM2008 grid"):
-        ghost.place(root, SCENE, "EPSG:1645")
-    assert root.transform is None and root.placed is None
-    ghost.place(root, SCENE, "EPSG:1645", None, "orthometric")     # nothing to convert
-    assert root.transform
+    from s3dgraphy.resources.detail import apply
+    with pytest.raises(ghost.NoGrid):
+        ghost.geoid_undulation(22.7896, 45.5177)
+    asis, root = _Root(_enu()), _Root(_enu())
+    ghost.place(asis, SCENE, "EPSG:1645", None, "orthometric")     # nothing to convert
+    assert asis.transform and asis.uncertain is None
+    ghost.place(root, SCENE, "EPSG:1645")
+    assert root.transform == asis.transform, "the heights of the file, as they are"
+    assert "uncertain" in root.heights and root.heights.startswith("heights: ellipsoidal (not declared), not conv")
+    assert "; " not in root.heights and "; " not in root.uncertain["text"], "one part of the check"
+    # the other refusals are as they were
+    with pytest.raises(ghost.GhostError, match="neither"):
+        ghost.place(_Root(_enu()), SCENE, "EPSG:1645", None, "geoid")
+    with pytest.raises(ghost.GhostError, match="no EPSG"):
+        ghost.place(_Root(_enu()), {"epsg": None})
+
+    class Obj(dict):
+        name = "tiles·preview"
+    o = Obj()
+    ghost.mark(o, "t1", "room:3tz:x", "read in part; " + root.heights, uncertain=root.uncertain)
+    said = ghost.lines([o], ["t1"])
+    assert said[1].startswith("Height uncertain: ellipsoidal heights not converted to orthometric (EGM2008 grid not")
+    assert said[2:] == ["read in part"], "said once"
+    assert ghost.uncertain_in([o, Obj()]) == {"t1": ("tiles·preview", said[1])}
+    with pytest.raises(ghost.NoGrid):
+        ghost.settled(o[ghost.PROP_AT], None, None)
+    assert ghost.settled(o[ghost.PROP_AT], "orthometric", None) == (0.0, "heights: orthometric, as the study's")
+
+    monkeypatch.undo()
+    try:
+        by, words = ghost.settled(o[ghost.PROP_AT], None, None)
+    except ghost.NoGrid as exc:
+        pytest.skip(str(exc))
+    root.placed = None
+    ghost.place(root, SCENE, "EPSG:1645")
+    assert root.uncertain is None and root.heights == words
+    for p in [(5, -3, 2), (65, 47, 14), (-55, -53, -10)]:
+        assert abs(apply(asis.transform, p)[2] + by - apply(root.transform, p)[2]) < 0.01, "moved = placed again"
+    p = Obj()
+    ghost.mark(p, "t1", "room:3tz:x", root.heights, uncertain=root.uncertain)
+    assert not ghost.uncertain_in([p]) and ghost.PROP_UNCERTAIN not in p
+
+
+def test_a_grid_put_there_while_the_session_is_open_is_found(monkeypatch, tmp_path):
+    """PROJ remembers that a grid was not in its folder: it is looked for by path."""
+    datadir = pytest.importorskip("pyproj.datadir")
+    monkeypatch.setattr(datadir, "get_user_data_dir", lambda *a: str(tmp_path))
+    assert str(tmp_path) in ghost._grid_folders()
 
 
 def test_the_grid_is_found_in_another_folder(grid, monkeypatch, tmp_path):

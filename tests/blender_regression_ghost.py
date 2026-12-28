@@ -24,7 +24,14 @@ with a KTX2 texture), ``RM_levels`` (meshes with levels, and a tileset),
 * GH10 (EMT-J) the heights follow `ecef_heights` of the tileset and
   `vertical_reference` of the study;
 * GH9 a real tileset, by ``EMT_H_REAL=<path of a .3tz>`` (read only); with
-  ``EMT_J_PROXIES=<folder of glb>`` it must lie at the height of the proxies.
+  ``EMT_J_PROXIES=<folder of glb>`` it must lie at the height of the proxies;
+* GH11 (EMT-K) without the EGM2008 grid it arrives with the warning, with the
+  grid it is corrected. In a Blender of its own (PROJ reads its folders once),
+  whose PROJ has an empty user folder; the grid is then linked there. NP when
+  the grid is found anyway, or is not on this computer at all.
+
+Where Blender has no pyproj (5.3 has none), ``EMT_WHEELS=<folder of the unpacked
+wheels>`` (``wheels/cp313`` and pyproj) stands for what the extension installs.
 
 Exit 1 when a case is DIFETTO.
 """
@@ -36,6 +43,7 @@ import io
 import json
 import os
 import struct
+import subprocess
 import sys
 import tempfile
 import threading
@@ -62,6 +70,13 @@ for name in [n for n in sys.modules if n == "s3dgraphy" or n.startswith("s3dgrap
     del sys.modules[name]
 os.symlink(REPO, os.path.join(PKG, "emtools_wc"))
 sys.path.insert(0, PKG)
+
+#: GH11's own process: the folder that is PROJ's user folder there
+GRIDLESS = os.environ.get("EMT_K_GRIDLESS", "")
+try:
+    import pyproj  # noqa: E402, F401
+except ImportError:
+    sys.path.append(os.environ.get("EMT_WHEELS") or SITE)
 
 import s3dgraphy  # noqa: E402
 from s3dgraphy import api  # noqa: E402
@@ -488,11 +503,116 @@ def gh9():
          and ("TempluMare_2013" not in REAL or abs(seen["span"][0][2] - 490.0) < 0.5), seen)
 
 
+def middle(objs):
+    lo, hi = span(objs)
+    return (lo[2] + hi[2]) / 2
+
+
+def gh11():
+    """The parent: the case in a Blender of its own, its rows taken as they are."""
+    from pyproj import datadir
+    real = next((p for p in (os.path.join(d, G.GRID) for d in G._grid_folders()) if os.path.isfile(p)), "")
+    folder, out = os.path.join(WORK, "proj-user"), os.path.join(WORK, "gh11.json")
+    os.makedirs(folder)
+    env = {k: v for k, v in os.environ.items() if k not in ("PROJ_DATA", "PROJ_LIB", "PROJ_NETWORK")}
+    env.update(PROJ_USER_WRITABLE_DIRECTORY=folder, EMT_K_GRIDLESS=folder, EMT_K_GRID=real,
+               EMT_WHEELS=os.path.dirname(os.path.dirname(datadir.__file__)))
+    got = subprocess.run([bpy.app.binary_path, "-b", "--factory-startup", "--python", os.path.abspath(__file__),
+                          "--", out], env=env, capture_output=True, text=True, timeout=300)
+    if not os.path.isfile(out):
+        raise RuntimeError(got.stdout[-1500:] + got.stderr[-500:])
+    with open(out) as fh:
+        for r in json.load(fh)["cases"]:
+            case(r["case"], r["title"], r["esito"] == "PASSA", r["seen"], r.get("np", ""))
+
+
+def gh11_here():
+    title = "senza griglia arriva con l'avviso, con la griglia si corregge"
+    real, link = os.environ.get("EMT_K_GRID", ""), os.path.join(GRIDLESS, G.GRID)
+    try:
+        G.geoid_undulation(22.79, 45.52)
+        return case("GH11", title, True, {}, "la griglia si trova lo stesso su questo computer")
+    except G.NoGrid:
+        pass
+    if not real:
+        return case("GH11", title, True, {}, "la griglia non c'è su questo computer: manca la seconda metà")
+    GEO.data.update(GEOREF)
+    seen, ok = {}, {}
+
+    def files():
+        FS.resolve_active(C, g)
+        return next(i.tag for i in C.window_manager.em_files if i.id == "tiles_3tz")
+
+    def look(key):
+        gg = ghosts()
+        seen[key] = {"n": len(gg), "z": middle(gg), "uncertain": [bool(o.get(G.PROP_UNCERTAIN)) for o in gg],
+                     "check": gg[0].get(G.PROP_CHECK), "card": G.lines(C.scene.objects, ["tiles_3tz"]), "tag": files()}
+        return seen[key]
+
+    def right(s, z, uncertain):
+        warned = any(x.startswith("Height uncertain: ") for x in s["card"])
+        return (abs(s["z"] - z) < 0.5 and all(u is uncertain for u in s["uncertain"]) and warned is uncertain
+                and ("height uncertain" in s["tag"]) is uncertain
+                and ("not converted" in s["check"]) is uncertain)
+    # 1 · no grid: it arrives, as the file has it, and says so; again at the next Sync
+    rep = SC.check_scene(C, g, download=True)
+    said = [x for x in SC.sentences(rep) if "Height uncertain" in x]
+    ok["arriva"] = right(look("senza griglia"), ELLIPSOIDAL, True) and len(said) == 1
+    SC.check_scene(C, g, download=True)
+    ok["resta"] = right(look("altro Sync senza"), ELLIPSOIDAL, True)
+    # 2 · the .blend is opened again elsewhere (no store in memory), the grid comes, Sync
+    bpy.ops.wm.save_as_mainfile(filepath=BLEND)
+    G._STORES.clear()
+    os.symlink(real, link)
+    before, was = (dict(SENT), dict(ASKED)), ghosts()[0]
+    rep = SC.check_scene(C, g, download=True)
+    ok["si corregge"] = (right(look("con la griglia"), ORTHOMETRIC, False) and (SENT, ASKED) == before
+                         and ghosts() == [was] and len(rep["heights_corrected"]) == 1)
+    here = span(ghosts())
+    SC.check_scene(C, g, download=True)
+    ok["una volta sola"] = span(ghosts()) == here
+    # 3 · as if it had come with the grid from the start
+    bpy.data.objects.remove(was)
+    SC.check_scene(C, g, download=True)
+    seen["da capo"] = {"mossa": here, "nuova": span(ghosts())}
+    ok["come da capo"] = all(abs(a - b) < 0.02 for p, q in zip(here, span(ghosts())) for a, b in zip(p, q))
+    # 4 · converted tiles, and no grid here: finer ones are refused, as before
+    os.unlink(link)
+    G._STORES.clear()
+    select(ghosts()[0])
+    try:
+        BD.do_more(C, [*here[0], *here[1]], "next")
+        seen["rifiuto"] = "no refusal"
+    except G.GhostError as exc:
+        seen["rifiuto"] = str(exc)
+    ok["mai due quote"] = "converted heights" in seen["rifiuto"] and len(ghosts()) == 1
+    # 5 · «More detail here», first without the grid and then with it
+    for o in ghosts():
+        bpy.data.objects.remove(o)
+    SC.check_scene(C, g, download=True)
+    select(ghosts()[0])
+    lo, hi = span(ghosts())
+    half = [lo[0], lo[1], lo[2], (lo[0] + hi[0]) / 2, hi[1], hi[2]]
+    BD.do_more(C, half, "next")
+    ok["dettaglio senza"] = right(look("dettaglio senza"), ELLIPSOIDAL, True) and len(ghosts()) > 1
+    for o in ghosts():
+        bpy.data.objects.remove(o)
+    BD.put_state(C, BD.empty_state())       # else it still names the finer tiles just removed
+    SC.check_scene(C, g, download=True)
+    os.symlink(real, link)
+    select(ghosts()[0])
+    lo, hi = span(ghosts())
+    BD.do_more(C, [*lo, *hi], "next")
+    ok["dettaglio con"] = right(look("dettaglio con"), ORTHOMETRIC, False) and len(ghosts()) == 8
+    seen["ok"] = ok
+    case("GH11", title, all(ok.values()), seen)
+
+
 META = {"started": time.strftime("%Y-%m-%d %H:%M:%S"), "blender": bpy.app.version_string,
         "s3dgraphy": getattr(s3dgraphy, "__version__", "?"), "work": WORK}
-for code, fn in (("GH8", gh8), ("GH1", gh1), ("GH2", gh2), ("GH3", gh3), ("GH4", gh4), ("GH5", gh5),
+for code, fn in (("GH11", gh11_here),) if GRIDLESS else (("GH8", gh8), ("GH1", gh1), ("GH2", gh2), ("GH3", gh3), ("GH4", gh4), ("GH5", gh5),
                  ("GH6", gh6), ("GH7", gh7), ("GH10", gh10),
-                 ("GH9", gh9)):
+                 ("GH9", gh9), ("GH11", gh11)):
     run(code, fn.__name__, fn)
 SERVER.shutdown()
 tally = {}
