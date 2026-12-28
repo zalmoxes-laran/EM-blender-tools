@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — A Cesium tileset arrives as its ghost (MICRO EMT-H, 28 December 2026)
+- The rule of Sync and «Download the geometry now»: the meshes of a model when there are some (its levels, else the static one); when a model has only a 3D Tiles tileset, its ghost, the coarsest level. A tileset is never downloaded whole unless its own row in Files asks for it; «Download» of everything leaves tilesets out and says how many.
+- The ghost is read by parts from the room (HTTP `Range`): of a `.3tz` its end, the pieces of its index that are needed, `tileset.json` and the coarsest tile; of a tileset kept as a folder, the single files. Measured on Templu Mare 2013 (6.58 GB): 231,454 bytes in 6 requests.
+- It is called `<name>·ghost`, half transparent, with the property «footprint of the tileset, not the model»; Files and the Log say it, with «read in part, digest of the file not verified» (the files of a folder with declared digests are verified one by one).
+- It never leaves: not a proxy, not an RM, not in «Write proxy files», «Send to EMStudio», «Bring into a room», promotion or web versions.
+- «More detail here» starts from the ghost and reads from the room only the tiles asked for.
+- A tileset in Earth coordinates is placed with the scene's EPSG, shift and azimuth and the datum operation the graph declares; without an EPSG it is not placed, and the Log says so. Heights are not converted between vertical datums, and the ghost says it.
+
+### Fixed — MICRO EMT-H
+- A tile that requires KTX2 textures (`KHR_texture_basisu`), which Blender's importer refuses, is loaded without them, shape only.
+
+### Tests — MICRO EMT-H
+- `test_ghost.py` (new, no Blender, a local server with `Range`): the reader, the index, the folder and its digests, the rule, the placement, the KTX2 tiles.
+- `blender_regression_ghost.py` (new, Blender 5.2, offline): three models (tileset only, mesh with levels, static mesh), the bytes sent counted by the fake node, the ghost kept out of every exit, «More detail here»; `EMT_H_REAL` adds a real `.3tz`, read only.
+
 ### Added — Blender follows EMStudio (MICRO EMT-F, 25 December 2026)
 - In «With EMStudio» the study can now be opened in EMStudio and arrive here: a new sidecar message, `study_offer` (`{path, graph_id, graph_code, reason}`, the path of the SAVED em.json on this computer), answered with `study_offer_result` (`{accepted, reason, path, loaded_graphs, active, proxies_loaded, proxies_missing, models_on_disk, models_only_in_room}`). The transport is unchanged (Blender still serves 127.0.0.1); the road the other way (load in Blender → EMStudio receives the snapshot) is unchanged too.
 - The four rules: an empty Blender loads the whole em.json with the usual importer (every graph, the shelf), activates the offered graph and brings the proxies from `proxies/<code>/` beside the em.json, named as «Write proxy files» names them (`<code>.<unit>`, collection «Proxy»; a glb whose digest is not the graph's is brought and flagged); the same study only activates the graph; another open study is refused with a reason that names its file; the entry gate at «Nothing» refuses with the reason («Selection» and «Everything» accept).
