@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — The sums before a download (MICRO EMT-I, 28 December 2026)
+- Before a download one line says what it costs: «This room: 9.1 GB · already here: 8.8 GB · to download: 0.3 GB · free on the disk: 192 GB». It counts the files Blender needs (a tileset as its ghost), not the whole room; «already here» is what is in the scene, in a model's library, or in a file on this computer. «Download» (Files) and «Sync the scene…» open a dialog with it when there is something to download; «Compose a .blend from the graph…» has it in its dialog; the geometry brought at the entry in a room says it in the Log. «Bring the models of this study» says it too, and still downloads nothing.
+- When the disk does not hold it nothing is begun, and less is proposed: «Light levels» (of a model with levels only the lightest) or «Proxies and ghosts». 1 GB is always kept free, and every single file asks the disk again before it is written.
+- At the opening of a .blend that works in a room, a line under «Where you work»: «120 here · 4 changed · 2 only online». A room's graph is not saved in the .blend, so the file remembers the list of the files it needs. With no network, what is not here is said missing.
+
+### Changed — MICRO EMT-I
+- What Sync downloads stays in the cache by its digest (`em_cache/files/<hh>/<digest>`): closing without saving, or opening again, downloads nothing twice. A model with levels is kept there and in its library.
+- Downloads go to the disk block by block instead of through the memory, in a hidden `.part-<digest>`; a connection that falls goes on from there, at once or at the next try, when the node accepts `Range`. The digest is verified on the whole file, and only then does it take its name.
+
+### Fixed — MICRO EMT-I
+- «Download» in Files stopped at the first file that failed, and an interrupted write could leave half a file under its final name.
+
+### Tests — MICRO EMT-I
+- `test_room_counts.py` (new, no Blender): the sums of a room of known weights on a disk almost full, the opening, the download cut halfway by a local server, with and without `Range`.
+- `blender_regression_room_cache.py`: RC9 (the line, a full disk), RC10 (closed without saving), RC11 (the line at the opening), RC12 (levels, a lost library, a composition).
+
 ### Added — A Cesium tileset arrives as its ghost (MICRO EMT-H, 28 December 2026)
 - The rule of Sync and «Download the geometry now»: the meshes of a model when there are some (its levels, else the static one); when a model has only a 3D Tiles tileset, its ghost, the coarsest level. A tileset is never downloaded whole unless its own row in Files asks for it; «Download» of everything leaves tilesets out and says how many.
 - The ghost is read by parts from the room (HTTP `Range`): of a `.3tz` its end, the pieces of its index that are needed, `tileset.json` and the coarsest tile; of a tileset kept as a folder, the single files. Measured on Templu Mare 2013 (6.58 GB): 231,454 bytes in 6 requests.
