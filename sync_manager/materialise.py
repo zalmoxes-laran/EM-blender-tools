@@ -561,6 +561,8 @@ def _operator_classes():
                 if sums["refusal"]:
                     self.report({"ERROR"}, f"Nothing downloaded: {sums['refusal']}")
                     return {"CANCELLED"}
+                for row in _ghost().settle_heights(graph):      # EMT-K · the grid has come
+                    self.report({"INFO"}, _ghost().settled_line(row))
                 report = materialise(graph)
             except Exception as exc:        # noqa: BLE001 — the reason is the user's
                 self.report({"ERROR"}, f"could not materialise: {exc}")
@@ -568,6 +570,8 @@ def _operator_classes():
             for row in report["ghosts"]:
                 self.report({"INFO"}, f"{row['name'] or row['node_id']}: "
                                       f"{_ghost().SAID} — {row['check']}")
+                if row.get("warning"):
+                    self.report({"WARNING"}, f"{row['name'] or row['node_id']}: {row['warning']}")
             if report["ghosts"]:
                 from . import file_states
                 file_states.check_soon()    # the row in Files says it too

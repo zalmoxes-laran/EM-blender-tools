@@ -5,6 +5,11 @@ MICRO EMT-J (E.D., 28 Dec 2026): for the person it is a «Tileset preview
 code only (the mark ``em_ghost``, which keeps it out of every export). Its
 heights follow what is declared in EMStudio: see :func:`heights_rule`.
 
+MICRO EMT-K (E.D., 28 Dec 2026): without the EGM2008 grid on this computer the
+preview arrives all the same, with the heights of the file, and says that they
+are uncertain (``em_height_uncertain``); when the grid is there,
+:func:`settle_heights` moves it to the right height and the warning goes.
+
 When Blender takes a representation from the room and finds ONLY a 3D Tiles
 tileset, it brings the coarsest level there is — «un ingombro, un fantasma» —
 and nothing else. When there are meshes (levels of detail, or one static mesh)
@@ -57,6 +62,13 @@ PROP_OF = "em_ghost_of"            # the tileset's resource
 PROP_SHA = "em_ghost_sha256"       # the digest that names the tileset (not verified)
 PROP_CHECK = "em_ghost_check"      # what was read, and what could be verified
 
+#: EMT-K · its heights were to be converted and the grid was not here: True,
+#: the sentence, and where it stands ([lon, lat, height of its centre, of its
+#: top], as written in the file), from which it is corrected without its bytes
+PROP_UNCERTAIN = "em_height_uncertain"
+PROP_WARNING = "em_height_warning"
+PROP_AT = "em_height_at"
+
 SAID = "Tileset preview (coarsest level)"
 SAID_DETAIL = "Tileset preview (finer level)"
 PROP_PLAIN = "em_ghost_untextured"
@@ -85,6 +97,10 @@ STUB = "#not-opened"
 
 class GhostError(RuntimeError):
     """The ghost cannot be brought; the sentence is for the person."""
+
+
+class NoGrid(GhostError):
+    """The EGM2008 grid is not on this computer."""
 
 
 def _detail():
@@ -309,6 +325,7 @@ class _Store:
         self.placed: Any = None              # what it was worked out from
         self.ecef_heights: Any = None        # `ecef_heights_of` its resource
         self.heights = ""                    # how its heights were read, in words
+        self.uncertain: Optional[Dict[str, Any]] = None    # `{text, at}`: not converted, no grid
 
     def _kept(self, path: str) -> str:
         return os.path.join(self.keep, *path.split("/")) if self.keep else ""
@@ -666,10 +683,23 @@ def lines(objects: Iterable[Any], resource_ids: Iterable[str]) -> List[str]:
     for o in objects:
         if is_ghost(o) and o.get(PROP_OF) in ids:
             text = f"In the scene: {o.get(PROP_GHOST)}"
-            for line in (text, *str(o.get(PROP_CHECK) or "").split("; ")):
+            warning = str(o.get(PROP_WARNING) or "") if o.get(PROP_UNCERTAIN) else ""
+            for line in (text, warning, *str(o.get(PROP_CHECK) or "").split("; ")):
+                if warning and line.startswith(HEIGHTS_ARE):
+                    continue                 # the warning says it already
                 if line and line not in out:
                     out.append(line)
     return out or [f"No tileset preview: {REFUSED[i]}" for i in sorted(ids & set(REFUSED))]
+
+
+def uncertain_in(objects: Iterable[Any]) -> Dict[str, Tuple[str, str]]:
+    """The tileset's resource → ``(name of an object, the warning)``, for the
+    previews whose heights could not be converted."""
+    out: Dict[str, Tuple[str, str]] = {}
+    for o in objects:
+        if is_ghost(o) and o.get(PROP_UNCERTAIN):
+            out.setdefault(str(o.get(PROP_OF) or ""), (str(getattr(o, "name", "?")), str(o.get(PROP_WARNING) or "")))
+    return out
 
 
 # ── a texture Blender cannot read ────────────────────────────────────────────
@@ -723,12 +753,22 @@ NO_PROJ = ("the tileset is in Earth coordinates (EPSG:4978) and this Blender has
            "the scene's")
 GRID = "us_nga_egm08_25.tif"
 HEIGHTS = ("ellipsoidal", "orthometric")
+HEIGHTS_ARE = "heights: "                   # how the part of the check on the heights begins
+UNCERTAIN = "Height uncertain"
 
 
 def _grid_folders() -> List[str]:
-    """Where PROJ's grids are kept besides the folders PROJ looks in by itself
-    (its own, and the user's, where EMStudio's grid is)."""
+    """Where PROJ's grids are kept: the folders of the environment and of the
+    system, and PROJ's own two (the user's is where EMStudio's grid is). PROJ
+    looks in its own by itself, but remembers for the whole session that a grid
+    was not there (measured, 3.7 and 3.8): one put there while Blender is open
+    is found by its path."""
     env = [p for k in ("PROJ_DATA", "PROJ_LIB") for p in (os.environ.get(k) or "").split(os.pathsep) if p]
+    try:
+        from pyproj import datadir
+        env += [datadir.get_user_data_dir(), *datadir.get_data_dir().split(os.pathsep)]
+    except Exception:  # noqa: BLE001 — no pyproj, or no folder of its own
+        pass
     return env + ["/opt/homebrew/share/proj", "/usr/local/share/proj", "/usr/share/proj"]
 
 
@@ -758,8 +798,8 @@ def geoid_undulation(lon: float, lat: float) -> Callable[[float, float], float]:
                 return lambda x, y, op=op: -op.transform(x, y, 0.0)[2]
         except Exception:  # noqa: BLE001 — a grid PROJ cannot open
             continue
-    raise GhostError(f"its heights cannot be converted between ellipsoidal and orthometric: the EGM2008 grid "
-                     f"({GRID}) is not on this computer. Not placed, rather than tens of metres off")
+    raise NoGrid(f"its heights cannot be converted between ellipsoidal and orthometric: the EGM2008 grid "
+                 f"({GRID}) is not on this computer")
 
 
 def heights_rule(ecef_heights: Any, vertical_reference: Any) -> Tuple[str, str, int]:
@@ -872,7 +912,7 @@ def place(store: _Store, values: Dict[str, Any], datum_operation: Optional[str] 
     volume = root.get("boundingVolume") or {}
     box = D.volume_aabb(volume, transform)
     centre = [(box[i] + box[i + 3]) / 2 for i in range(3)] if box else D.apply(transform, (0, 0, 0))
-    new, said = None, ""
+    new, said, uncertain = None, "", None
     if is_geocentric(centre):
         if not values.get("epsg"):
             raise GhostError("the tileset is in Earth coordinates and the scene has no EPSG: set the "
@@ -887,34 +927,64 @@ def place(store: _Store, values: Dict[str, Any], datum_operation: Optional[str] 
                                                      "azimuth: not placed")
             new = list(got["transform"])
         else:
-            lift, said = _heights(transform, volume, centre, ecef_heights, vertical_reference)
+            lift, said, uncertain = _heights(transform, volume, centre, ecef_heights, vertical_reference)
             new = local_transform(transform, centre, scene_projector(values, datum_operation, lift))
-    store.transform, store.heights, store.placed = new, said, known
+    store.transform, store.heights, store.placed, store.uncertain = new, said, known, uncertain
 
 
 def _heights(transform, volume, centre, ecef_heights, vertical_reference):
-    """→ ``(lift for scene_projector, the sentence)``."""
+    """→ ``(lift for scene_projector, the sentence, None)``; without the grid
+    ``(None, the sentence, {text, at})``: the heights of the file, as they are."""
     has, wants, sign = heights_rule(ecef_heights, vertical_reference)
-    said = f"heights: {has}" + ("" if ecef_heights else " (not declared)")
     if not sign:
-        return None, f"{said}, as the study's"
+        return None, _as_the_study(has, ecef_heights), None
     try:
         from pyproj import Transformer
     except ImportError as exc:
         raise GhostError(NO_PROJ) from exc
     geodetic = Transformer.from_crs(4978, 4979, always_xy=True)
-    lon, lat, _h = geodetic.transform(*centre)
-    undulation = geoid_undulation(lon, lat)
-    by = sign * undulation(lon, lat)
-    said += f" → {wants} (EGM2008, {by:+.1f} m)".replace("-", "−")
-    if not ecef_heights and abs(by) > 2:
+    lon, lat, h = geodetic.transform(*centre)
+    from s3dgraphy.geometry.frame import volume_points
+    apply = _detail().apply
+    top = max([geodetic.transform(*apply(transform, p))[2] for p in volume_points(volume, 3)] or [h])
+    try:
+        undulation = geoid_undulation(lon, lat)
+    except NoGrid:
+        said = (f"{HEIGHTS_ARE}{has}{_declared(ecef_heights)}, not converted to {wants} (EGM2008 grid not found "
+                f"on this computer): uncertain, it can be tens of metres off")
+        text = (f"{UNCERTAIN}: {has} heights not converted to {wants} (EGM2008 grid not found on this computer). "
+                f"It can be tens of metres off (about 44 m at Templu Mare).")
+        return None, said, {"text": text, "at": [lon, lat, h, top]}
+    said = _converted(has, ecef_heights, wants, sign * undulation(lon, lat), h, top)
+    return (lambda x, y: sign * undulation(x, y)), said, None
+
+
+def _declared(ecef_heights) -> str:
+    return "" if ecef_heights else " (not declared)"
+
+
+def _as_the_study(has, ecef_heights) -> str:
+    return f"{HEIGHTS_ARE}{has}{_declared(ecef_heights)}, as the study's"
+
+
+def _converted(has, ecef_heights, wants, by, h, top) -> str:
+    said = f"{HEIGHTS_ARE}{has}{_declared(ecef_heights)} → {wants} (EGM2008, {by:+.1f} m)".replace("-", "−")
+    if not ecef_heights and abs(by) > 2 and top + by < 0 <= h:
         # `em_gis`'s doubt: RealityScan can write the project's heights as they are
-        from s3dgraphy.geometry.frame import volume_points
-        apply = _detail().apply
-        raw = [geodetic.transform(*apply(transform, p))[2] for p in volume_points(volume, 3)] or [_h]
-        if max(raw) + by < 0 <= _h:
-            said += ", so read it is all under the sea: they may be orthometric, to be declared in EMStudio"
-    return (lambda x, y: sign * undulation(x, y)), said
+        said += ", so read it is all under the sea: they may be orthometric, to be declared in EMStudio"
+    return said
+
+
+def settled(at, ecef_heights: Any, vertical_reference: Any) -> Tuple[float, str]:
+    """What a preview left at the heights of its file needs now, from what it
+    carries (``PROP_AT``): ``(metres to add, the sentence)``. :class:`NoGrid`
+    while the grid is not here."""
+    has, wants, sign = heights_rule(ecef_heights, vertical_reference)
+    if not sign:                             # declared in the meantime: it was right
+        return 0.0, _as_the_study(has, ecef_heights)
+    lon, lat, h, top = (float(v) for v in at)
+    by = sign * geoid_undulation(lon, lat)(lon, lat)
+    return by, _converted(has, ecef_heights, wants, by, h, top)
 
 
 # ── Blender ──────────────────────────────────────────────────────────────────
@@ -952,23 +1022,107 @@ def _place_here(store: _Store) -> None:  # pragma: no cover — bpy
     declares."""
     import bpy  # type: ignore
     from ..georef_manager import graph_sync
-    from .blend_detail import _graph, _node_data
+    from .blend_detail import _graph
     graph = _graph(bpy.context)
-    node = graph_sync.get_geo_node(graph) if graph is not None else None
+    node, said = _geo_node(graph)
     georef = getattr(bpy.context.scene, "em_georef", None)
     values = graph_sync.scene_values(georef) if georef is not None else {}
     if not values.get("epsg"):
         values = (graph_sync.pull_from_geonode(graph) if node is not None else None) or {}
-    said = _node_data(node) if node is not None else {}
     place(store, values, said.get("datum_operation"), store.frame, store.ecef_heights,
           said.get("vertical_reference"))
 
 
-def mark(obj, resource: str, source: str, check: str, said: str = SAID) -> None:
+def _geo_node(graph) -> Tuple[Any, Dict[str, Any]]:  # pragma: no cover — bpy
+    """The graph's GeoPositionNode, and what it says."""
+    from ..georef_manager import graph_sync
+    node = graph_sync.get_geo_node(graph) if graph is not None else None
+    return node, _data(node)
+
+
+def settle_heights(graph, source: str = "") -> List[Dict[str, Any]]:  # pragma: no cover — bpy
+    """EMT-K · the previews left at the heights of their file go to the right
+    height, when it can be known now (the grid is here, or EMStudio declared
+    there is nothing to convert), and lose the warning. They are moved, not
+    read again: nothing is asked of the room or of the cache. The others are
+    not touched. → ``[{resource, name, source, by}]``."""
+    import bpy  # type: ignore
+    from mathutils import Matrix
+    from s3dgraphy.geometry.frame import frame_of
+    todo: Dict[Tuple[str, str], List[Any]] = {}
+    for o in bpy.data.objects:
+        if is_ghost(o) and o.get(PROP_UNCERTAIN) and o.get(PROP_AT) and not o.library:
+            key = (str(o.get(PROP_OF) or ""), str(o.get("em_detail_source") or ""))
+            if not source or key[1] == source:
+                todo.setdefault(key, []).append(o)
+    if not todo or graph is None:
+        return []
+    vertical = _geo_node(graph)[1].get("vertical_reference")
+    out = []
+    for (rid, src), objs in todo.items():
+        if graph.find_node_by_id(rid) is None:
+            continue                         # of another graph: its declarations are not here
+        try:
+            _frame, home = frame_of(graph, rid)
+            by, said = settled(list(objs[0][PROP_AT]), ecef_heights_of(graph, rid, home), vertical)
+        except NoGrid:
+            continue
+        except Exception as exc:  # noqa: BLE001 — it stays marked
+            print(f"[tileset preview] {objs[0].name}: its height was not corrected: {exc}")
+            continue
+        bpy.context.view_layer.update()
+        for o in objs:
+            if o.parent is None:
+                o.location.z += by
+            elif o.parent not in objs:
+                o.matrix_world = Matrix.Translation((0, 0, by)) @ o.matrix_world
+            for prop in (PROP_UNCERTAIN, PROP_WARNING, PROP_AT):
+                if prop in o:
+                    del o[prop]
+            parts = [p for p in str(o.get(PROP_CHECK) or "").split("; ") if p and not p.startswith(HEIGHTS_ARE)]
+            o[PROP_CHECK] = "; ".join([*parts, said])
+        bpy.context.view_layer.update()
+        if src in _STORES:
+            _STORES[src].placed = None       # the tiles still to come: placed again, with the grid
+        out.append({"resource": rid, "name": objs[0].name, "source": src, "by": by})
+        print(f"[tileset preview] {objs[0].name}: height corrected, {said}")
+    if out:
+        from .windows import note_transition
+        for r in out:
+            note_transition(settled_line(r))
+    return out
+
+
+def settled_line(row: Dict[str, Any]) -> str:
+    return f"{row['name']}: height corrected ({row['by']:+.1f} m), no longer uncertain".replace("-", "−")
+
+
+def same_heights(source: str) -> None:  # pragma: no cover — bpy
+    """Refuses to put tiles at heights not converted beside those of the same
+    tileset that are already right (the .blend came from a computer that has
+    the grid)."""
+    import bpy  # type: ignore
+    store = store_for(source)
+    if store.uncertain:
+        store.placed = None                  # the grid may have come since
+        store = store_for(source)
+    if store.uncertain and any(
+            is_ghost(o) and o.get("em_detail_source") == source and not o.get(PROP_UNCERTAIN)
+            for o in bpy.data.objects):
+        raise GhostError(f"the tiles in the scene have converted heights, and the EGM2008 grid ({GRID}) is not on "
+                         f"this computer: finer tiles would be tens of metres off beside them")
+
+
+def mark(obj, resource: str, source: str, check: str, said: str = SAID,
+         uncertain: Optional[Dict[str, Any]] = None) -> None:
     obj[PROP_GHOST] = said
     obj[PROP_OF] = resource
     obj[PROP_SHA] = source.split(":", 2)[-1]
     obj[PROP_CHECK] = check
+    if uncertain:
+        obj[PROP_UNCERTAIN] = True
+        obj[PROP_WARNING] = uncertain["text"]
+        obj[PROP_AT] = uncertain["at"]
 
 
 def bring(graph, record: Dict[str, Any]) -> Dict[str, Any]:  # pragma: no cover — bpy
@@ -986,6 +1140,8 @@ def bring(graph, record: Dict[str, Any]) -> Dict[str, Any]:  # pragma: no cover 
         _STORES[source] = _new_store(source)
     _STORES[source].frame, home = frame_of(graph, rid)
     _STORES[source].ecef_heights = ecef_heights_of(graph, rid, home)
+    if _STORES[source].uncertain:
+        _STORES[source].placed = None        # the grid may have come since
     store = store_for(source)
     if record.get("ghost_digests") and not store.digests:
         try:
@@ -1013,7 +1169,7 @@ def bring(graph, record: Dict[str, Any]) -> Dict[str, Any]:  # pragma: no cover 
     if any(bpy.data.objects[n].get(PROP_PLAIN) for v in made.values() for n in v):
         check += "; " + SAID_PLAIN
     for obj in [bpy.data.objects[n] for v in made.values() for n in v]:
-        mark(obj, rid, source, check)
+        mark(obj, rid, source, check, uncertain=store.uncertain)
         obj.name = f"{record.get('name') or rid}{SUFFIX}"
         names.append(obj.name)
     if not names:
@@ -1022,4 +1178,5 @@ def bring(graph, record: Dict[str, Any]) -> Dict[str, Any]:  # pragma: no cover 
         BD.put_state(context, BD.state_of_source(source))     # «More detail here» starts here
     print(f"[tileset preview] {record.get('name') or rid}: {SAID} — {len(cut)} tile(s), {check}")
     return {"objects": names, "tiles": len(cut), "read": store.read_bytes - before[0],
-            "requests": store.requests - before[1], "whole": store.whole, "check": check}
+            "requests": store.requests - before[1], "whole": store.whole, "check": check,
+            "warning": (store.uncertain or {}).get("text", "")}

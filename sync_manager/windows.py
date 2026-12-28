@@ -519,6 +519,15 @@ class EM_OT_sync_log(bpy.types.Operator):
         _icon, _word, numbers = where.scene_status(scene_check.ULTIMA_VERIFICA.get("tally"))
         if numbers:
             layout.label(text=numbers[:110], icon="INFO")
+        # EMT-K · the tileset previews whose height could not be converted
+        from . import ghost
+        uncertain = ghost.uncertain_in(context.scene.objects)
+        if uncertain:
+            box = layout.box()
+            box.alert = True
+            for name, text in list(uncertain.values())[:4]:
+                for i, line in enumerate(where.wrap(f"{name}: {text}", 88)):
+                    box.label(text=line, icon="ERROR" if i == 0 else "BLANK1")
         box = layout.box()
         box.label(text="Not applied", icon="CANCEL")
         for r in ops.RIFIUTI[:8] or []:

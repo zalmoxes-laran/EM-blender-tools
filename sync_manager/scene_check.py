@@ -150,6 +150,9 @@ def sentences(report: Dict[str, Any]) -> List[str]:
     if ghosts:
         out.append(f"{ghosts} tileset preview(s) (coarsest level), not the model "
                    f"(read in part, digest of the file not verified)")
+    # EMT-K · the heights that could not be converted, and those corrected now
+    out += [f"{name}: {text}" for name, text in (report.get("heights_uncertain") or {}).values()]
+    out += list(report.get("heights_corrected") or [])
     out.append(f"{len(report['changed'])} changed: the scene holds an older "
                f"version than the graph cites")
     out.append(f"{len(report['external'])} external reference(s), left where "
@@ -274,8 +277,12 @@ def check_scene(context, graph, *, download: bool,
     `no_room` is why nothing could be downloaded (V1), said in the sentences.
     MICRO EMT-I · the sums come first (`room_counts`): what the disk does not
     hold is not begun, and the smaller `amount` it would hold is said."""
+    from . import ghost
     from .materialise import materialise, plan
 
+    # EMT-K · a preview left at an uncertain height is corrected here, when the
+    # grid has come: nothing is downloaded for it
+    corrected = ghost.settle_heights(graph)
     summary = plan(graph)
     # R1 · a reality-based model already RESIDENT here from before is left as
     # it is (turning somebody's object into a link is not a check's to do):
@@ -322,6 +329,9 @@ def check_scene(context, graph, *, download: bool,
         report["not_downloaded"] = len(skipped)
         report["why_not"] = "; ".join(sorted({r["reason"] for r in skipped}))[:120]
         report["fetch"] = fetched
+    import bpy  # type: ignore
+    report["heights_uncertain"] = ghost.uncertain_in(bpy.data.objects)
+    report["heights_corrected"] = [ghost.settled_line(r) for r in corrected]
     ULTIMA_VERIFICA.clear()
     # V3 · what the node holds and this scene does not, after this check: the
     # panel offers «Download the geometry now» while it is more than zero
@@ -475,6 +485,10 @@ def _operator_classes():  # pragma: no cover — bpy
             refused = (report.get("count") or {}).get("refusal")
             if refused:
                 self.report({"WARNING"}, f"Nothing downloaded: {refused}")
+            for name, text in report["heights_uncertain"].values():     # EMT-K
+                self.report({"WARNING"}, f"{name}: {text}")
+            for line in report["heights_corrected"]:
+                self.report({"INFO"}, line)
             if why:
                 ULTIMA_VERIFICA["no_room"] = why
             if moved["migrated"]:

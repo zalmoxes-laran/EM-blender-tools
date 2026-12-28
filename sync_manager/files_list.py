@@ -1136,11 +1136,13 @@ def fill(context, rows: List[Dict[str, Any]]) -> None:  # pragma: no cover — b
     except Exception as exc:  # noqa: BLE001 — the list stands without them
         print(f"[storage] withdrawn not listed: {exc}")
     # EMT-H · a tileset of which the scene shows only the footprint
-    from .ghost import PROP_OF, is_ghost
+    from .ghost import PROP_OF, is_ghost, uncertain_in
+    uncertain = set(uncertain_in(context.scene.objects))
     shown_as_ghost = {str(o.get(PROP_OF)) for o in context.scene.objects if is_ghost(o)}
     for x in rows:
-        if {x.get("id"), x.get("use_id"), *(m["id"] for m in x.get("members") or [])} & shown_as_ghost:
-            x["tag"] = "tileset preview in the scene"
+        ids = {x.get("id"), x.get("use_id"), *(m["id"] for m in x.get("members") or [])}
+        if ids & shown_as_ghost:
+            x["tag"] = "tileset preview in the scene" + (" · height uncertain" if ids & uncertain else "")
     wm.em_files.clear()
     for x in rows:
         it = wm.em_files.add()
@@ -1264,6 +1266,14 @@ def draw_card(layout, context, graph, it) -> None:  # pragma: no cover — bpy
     # EMT-H · the footprint of a tileset, in words
     from . import ghost
     for line in ghost.lines(context.scene.objects, [it.id, it.use_id, *(m["id"] for m in members)]):
+        if line.startswith(ghost.UNCERTAIN):
+            # EMT-K · whole, on more lines: a label cuts what does not fit
+            from .where import wrap
+            said = col.column(align=True)
+            said.alert = True
+            for i, text in enumerate(wrap(line, 56)):
+                said.label(text=text, icon="ERROR" if i == 0 else "BLANK1")
+            continue
         col.label(text=line, icon="MESH_GRID")
     # 3 · the gestures possible now, and only those
     res = next((r for r in file_states.ULTIMI.get("results") or [] if r["id"] == it.id), None)

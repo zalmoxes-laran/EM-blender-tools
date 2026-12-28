@@ -494,7 +494,7 @@ def load_tiles(context, path: str, ids: Sequence[str], folder: str, *, recipe: s
             # EMT-H · tiles of a room's tileset are never the model: no way out
             store = ghost.store_for(path)
             for o in objs:
-                ghost.mark(o, resource, path, store.verdict(), ghost.SAID_DETAIL)
+                ghost.mark(o, resource, path, store.verdict(), ghost.SAID_DETAIL, store.uncertain)
         made[tid] = [o.name for o in objs]
     return made
 
@@ -647,6 +647,21 @@ def do_load_set(context, path: str, level: Optional[int]) -> Dict[str, Any]:  # 
     return {"cut": cut, "recipe": r, "folder": folder}
 
 
+def _right_heights(context, path: str, area: Sequence[float]) -> List[float]:  # pragma: no cover — bpy
+    """EMT-K · before tiles of a room's tileset are changed: those whose height
+    was uncertain are corrected if it can be done now, and the area asked over
+    them goes with them. Tiles at two different heights are refused."""
+    area = list(area)
+    if is_room_source(path):
+        from . import file_states, ghost
+        for row in ghost.settle_heights(_graph(context), path):
+            area[2] += row["by"]
+            area[5] += row["by"]
+            file_states.check_soon()         # the row in Files says it too
+        ghost.same_heights(path)
+    return area
+
+
 def plan_more(context, area: Sequence[float], to: Any) -> Dict[str, Any]:  # pragma: no cover — bpy
     st = follow_selection(context)
     got = refine_of(st["source"], st["cut"], area, to)
@@ -657,6 +672,7 @@ def plan_more(context, area: Sequence[float], to: Any) -> Dict[str, Any]:  # pra
 def do_more(context, area: Sequence[float], to: Any) -> Dict[str, Any]:  # pragma: no cover — bpy
     st = follow_selection(context)
     path = st["source"]
+    area = _right_heights(context, path, area)
     got = refine_of(path, st["cut"], area, to)
     r, folder = _make_recipe(context, st, area, to)
     load_tiles(context, path, got["load"], folder, recipe=r["key"], document=r["document"],
@@ -674,6 +690,7 @@ def do_more(context, area: Sequence[float], to: Any) -> Dict[str, Any]:  # pragm
 def do_less(context, area: Sequence[float], to: Any) -> Dict[str, Any]:  # pragma: no cover — bpy
     st = follow_selection(context)
     path = st["source"]
+    area = _right_heights(context, path, area)
     tree, _rb = open_tileset(path)
     got = dt().coarsen(tree, st["cut"], area, to=to)
     # what comes back up is what the light set's folder (or a new one) holds
@@ -702,6 +719,7 @@ def regenerate(context, r: Dict[str, Any], *, tileset_path: str = "") -> Dict[st
         node = graph.find_node_by_id(r.get("resource") or "") if graph is not None else None
         path = (ghost.source_of(_node_data(node)) if node is not None else "") or path
     if is_room_source(path):
+        _right_heights(context, path, [0.0] * 6)
         em = ghost.cache_root(context)
         tree = ghost.settle(ghost.store_for(path), lambda t: D.plan_tiles(t, r)["cut"])
     else:
