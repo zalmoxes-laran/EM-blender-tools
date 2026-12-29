@@ -1142,8 +1142,11 @@ def create_derived_lists(node, graph=None):
             # USA SEMPRE IL NOME PULITO
             property_item.name = prop_node.name
 
-            property_item.description = prop_node.description if hasattr(prop_node, 'description') else ""
-            property_item.url = prop_node.value if hasattr(prop_node, 'value') else ""
+            from .vocabulary_labels import value_and_reason
+            property_item.description = value_and_reason(prop_node)
+            # a number, or a position ([lon, lat]), is shown as text
+            raw_value = getattr(prop_node, 'value', None)
+            property_item.url = "" if raw_value is None else str(raw_value)
             property_item.id_node = prop_node.node_id
             property_item.icon = check_objs_in_scene_and_provide_icon_for_list_element(prop_node.name, graph=graph)
             property_item.icon_url = "WORLD" if property_item.url else "WORLD_DATA"

@@ -16,6 +16,7 @@ from ..populate_lists import (
     populate_epoch_node
 )
 from ..us_types import US_PROPER_TYPES
+from ..vocabulary_labels import value_and_reason
 
 def populate_lists_landscape_mode(context):
     """
@@ -173,7 +174,7 @@ def populate_properties_list_landscape(context, all_graphs):
             
             # Altri attributi
             item.id_node = node.node_id
-            item.description = getattr(node, 'description', '')
+            item.description = value_and_reason(node)
             
             # Valore della proprietà
             if hasattr(node, 'value'):

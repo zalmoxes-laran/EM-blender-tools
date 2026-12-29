@@ -31,10 +31,10 @@ def _data(node: Any) -> Dict[str, Any]:
     return d if isinstance(d, dict) else {}
 
 
-def _tool_name(tool: Any) -> str:
-    if isinstance(tool, dict):
-        return str(tool.get("name") or "")
-    return str(tool or "")
+def _tool_name(data: Dict[str, Any]) -> str:
+    """The software of a step (``data.software``, else an older ``tool``)."""
+    from s3dgraphy.data_to_nodes import software_name
+    return software_name(data) or ""
 
 
 def _day(stamp: Any) -> str:
@@ -73,7 +73,7 @@ def card(graph: Any, resource_id: str,
             "who": str(d.get("created_by") or d.get("modified_by") or ""),
             "when": _day(d.get("created_at") or d.get("modified_at")),
             "at": str(d.get("created_at") or d.get("modified_at") or ""),
-            "tool": _tool_name(d.get("tool")) or _tool_name(event.get("tool")),
+            "tool": _tool_name(d) or _tool_name(event),
             "inputs": inputs[:INPUTS_SHOWN],
             "more": max(0, len(inputs) - INPUTS_SHOWN),
         })

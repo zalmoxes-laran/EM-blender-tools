@@ -58,10 +58,19 @@ def _document(node) -> Dict[str, Any]:
             **_url_fields(getattr(node, "url", ""))}
 
 
+def _value_and_reason(node) -> str:
+    """The same text ``populate_property_node`` puts on the row."""
+    try:
+        from ..vocabulary_labels import value_and_reason
+    except ImportError:          # loaded as a lone module (the tests)
+        return node.description
+    return value_and_reason(node)
+
+
 def _property(node) -> Dict[str, Any]:
     attrs = getattr(node, "attributes", None) or {}
     return {"name": attrs.get("original_name") or node.name,
-            "description": node.description,
+            "description": _value_and_reason(node),
             **_url_fields(getattr(node, "value", ""))}
 
 

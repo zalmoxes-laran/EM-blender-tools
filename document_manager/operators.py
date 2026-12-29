@@ -972,10 +972,12 @@ class DOCMANAGER_OT_create_document(bpy.types.Operator):
             name=self.doc_name,
             description=self.doc_description or self.doc_name
         )
-        if self.doc_date:
-            doc_node.attributes['date'] = self.doc_date
         doc_node.attributes['doc_type'] = self.doc_type
         graph.add_node(doc_node)
+        if self.doc_date:
+            # when it came into being: its property `absolute_time_start`
+            from s3dgraphy.data_to_nodes import set_date
+            set_date(graph, doc_node, self.doc_date)
 
         # Refresh lists
         from ..populate_lists import populate_document_node

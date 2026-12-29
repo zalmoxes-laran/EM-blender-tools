@@ -132,6 +132,76 @@ def _has_edge(graph: Any, s: str, t: str, et: str) -> bool:
     )
 
 
+# ── who and when of the study: nodes, not text in its data (MICRO EMT-L) ─────
+def _joined(value: Any) -> str:
+    if isinstance(value, (list, tuple)):
+        return "; ".join(str(v) for v in value if v)
+    return str(value or "")
+
+
+def _study_authors(graph: Any, study: Any) -> str:
+    """The authors as one text («A; B»): the AuthorNodes, else the older key."""
+    if study is None:
+        return ""
+    from s3dgraphy.data_to_nodes import author_name
+    return author_name(graph, study) or _joined(_data(study).get("authors"))
+
+
+def _study_date(graph: Any, study: Any) -> str:
+    if study is None:
+        return ""
+    from s3dgraphy.data_to_nodes import date_of
+    value = date_of(graph, study)
+    return "" if value is None else str(value)
+
+
+def _author_refs(graph: Any, study: Any) -> List[Dict[str, str]]:
+    """``[{id, label}]`` of the study's AuthorNodes: a name alone would lose
+    the iD when the fields are copied to another graph."""
+    out = []
+    for e in (graph.edges if study is not None else []):
+        if e.edge_type == "has_author" and e.edge_source == study.node_id:
+            a = graph.find_node_by_id(e.edge_target)
+            if a is not None:
+                orcid = _data(a).get("orcid")
+                out.append({"id": "" if orcid == "noorcid" else str(orcid or ""),
+                            "label": str(a.name or "")})
+    return out
+
+
+def _drop_date(graph: Any, study: Any) -> None:
+    for e in list(graph.edges):
+        if e.edge_type == "has_property" and e.edge_source == study.node_id:
+            p = graph.find_node_by_id(e.edge_target)
+            if p is not None and "absolute_time_start" in (
+                    getattr(p, "property_type", None), p.name):
+                graph.remove_node(p.node_id)
+
+
+def _write_study(graph: Any, study: Any, authors: str, date: str,
+                 refs: Any = None) -> None:
+    """Authors and date in the new form only; an unchanged text touches nothing.
+    An emptied field takes the relation away (the AuthorNode stays: it may be
+    the author of something else)."""
+    from s3dgraphy import data_to_nodes as d2n
+    sd = _data(study)
+    for key in ("author", "authors", "date", "year"):
+        sd.pop(key, None)
+    if authors != (d2n.author_name(graph, study) or ""):
+        if authors:
+            same = refs and "; ".join(r["label"] for r in refs) == authors
+            d2n.set_author(graph, study, refs if same else authors, replace=True)
+        else:
+            graph.remove_edges([e.edge_id for e in graph.edges
+                                if e.edge_type == "has_author"
+                                and e.edge_source == study.node_id])
+    if date != _study_date(graph, study):
+        if date:
+            d2n.set_date(graph, study, date)
+        else:
+            _drop_date(graph, study)
+
+
 # ── read ─────────────────────────────────────────────────────────────────────
 def read_hdto(graph: Any) -> Dict[str, Any]:
     """Read the HDT-O singletons off the graph into a flat dict (inverse of
@@ -142,15 +212,15 @@ def read_hdto(graph: Any) -> Dict[str, Any]:
     project = _singleton(graph, "project")
     twin = _singleton(graph, "twin")
 
-    sd = _data(study) if study else {}
     ad = _data(about) if about else {}
     refs = ad.get("authority_refs") if isinstance(ad.get("authority_refs"), list) else []
     first = next((r for r in refs if isinstance(r, dict) and r.get("uri")), None)
 
     return {
         "study_title": str(getattr(study, "name", "") or ""),
-        "study_authors": str(sd.get("authors", "") or ""),
-        "study_date": str(sd.get("date", "") or ""),
+        "study_authors": _study_authors(graph, study),
+        "study_author_refs": _author_refs(graph, study),
+        "study_date": _study_date(graph, study),
         "heritage_name": str(getattr(about, "name", "") or ""),
         "heritage_uri": str((first or {}).get("uri", "") or ""),
         # only a resolved pick carries an `authority`; a bare free-text uri does not
@@ -248,13 +318,15 @@ def apply_hdto(graph: Any, fields: Dict[str, Any]) -> Dict[str, Any]:
 
     if has_study:
         study = ensure("study", trim("study_title"))
-        sd = _data(study)
-        sd["hdto_role"] = "study"
-        sd["authors"] = trim("study_authors")
-        sd["date"] = trim("study_date")
+        _data(study)["hdto_role"] = "study"
+        _write_study(graph, study, trim("study_authors"), trim("study_date"),
+                     fields.get("study_author_refs"))
         ensure_edge(study, about)       # HC9 → HC1 (study_about_heritage)
         ensure_edge(study, prop_set)    # HC9 → HC16 (study_produced_proposition_set)
     else:
+        former = _singleton(graph, "study")
+        if former is not None:
+            _drop_date(graph, former)   # its own property, nobody else's
         remove_role("study")
 
     if trim("project_name"):

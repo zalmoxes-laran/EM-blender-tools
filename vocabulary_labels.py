@@ -82,8 +82,39 @@ def display(node: Any, lang: str) -> Tuple[str, str]:
     return text, ("uncontrolled" if T.is_controlled(node) and text.strip() else "free")
 
 
+def reason_of(node: Any) -> str:
+    """The reason written beside a value («1400 — to be checked» → «to be
+    checked»), or "" when the description only repeats the value (MICRO
+    EMT-L, s3dgraphy ``PropertyNode.own_text``). A property whose value is no
+    text of its own (a geometry, a range) has none: its description is a label."""
+    own = getattr(node, "own_text", None)
+    if own is None or node.mirror_exempt():
+        return ""
+    text, value = own(), getattr(node, "value", None)
+    value = "" if value is None or isinstance(value, (dict, list)) else str(value)
+    if value and text.startswith(value):
+        rest = text[len(value):].lstrip()
+        if rest.startswith("—"):
+            return rest[1:].strip()
+    return text
+
+
+def with_reason(text: str, node: Any) -> str:
+    reason = reason_of(node)
+    return f"{text} — {reason}" if text and reason else (text or reason)
+
+
+def value_and_reason(node: Any) -> str:
+    """A property's row where no vocabulary sign is shown: the value and, when
+    a person wrote one, its reason; else the description, as it was."""
+    value = getattr(node, "value", None)
+    if value is None or value == "" or isinstance(value, (dict, list)) or not reason_of(node):
+        return getattr(node, "description", "") or ""
+    return with_reason(str(value), node)
+
+
 def list_text(node: Any, lang: str) -> str:
-    """What a list row shows: the value with its sign."""
+    """What a list row shows: the value with its sign, and its reason."""
     text, state = display(node, lang)
     sign = {"linked": SIGN_LINKED, "missing": SIGN_MISSING, "uncontrolled": SIGN_UNCONTROLLED}.get(state)
-    return f"{sign} {text}" if sign else text
+    return with_reason(f"{sign} {text}" if sign else text, node)

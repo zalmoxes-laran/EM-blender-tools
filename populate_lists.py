@@ -16,6 +16,7 @@ from .functions import (
     clean_value_for_ui
 )
 from .us_types import US_PROPER_TYPES
+from .vocabulary_labels import value_and_reason
 
 
 def get_connected_epoch_for_node(graph, node):
@@ -229,6 +230,15 @@ def refresh_paradata_urls_from_graph(scene, graph):
             target.icon_url = icon_url
 
 
+def document_date(graph, node):
+    """The date a document says of itself: its property ``absolute_time_start``,
+    else the key of an older file (MICRO EMT-L)."""
+    if graph is None or graph.find_node_by_id(node.node_id) is None:
+        return node.data.get('absolute_time_start')
+    from s3dgraphy.data_to_nodes import date_of
+    return date_of(graph, node)
+
+
 def populate_document_node(scene, node, index, graph=None):
     """
     Popola la lista dei documenti.
@@ -268,7 +278,7 @@ def populate_document_node(scene, node, index, graph=None):
         if hasattr(node, 'data'):
             # a year may arrive as a number (a writer other than the GraphML
             # importer): the list's field is text (MICRO-INGRESSO-ASSET-1)
-            ats = node.data.get('absolute_time_start')
+            ats = document_date(graph, node)
             em_item.absolute_time_start = '' if ats is None else str(ats)
             em_item.source_type = (
                 node.data.get('source_type')
@@ -294,7 +304,7 @@ def populate_property_node(scene, node, index, graph=None):
     em_item.id_node = node.node_id
     em_item.url = clean_value_for_ui(getattr(node, 'value', ''))
     em_item.icon_url = "CHECKBOX_HLT" if em_item.url else "CHECKBOX_DEHLT"
-    em_item.description = node.description
+    em_item.description = value_and_reason(node)
     return index + 1
 
 
