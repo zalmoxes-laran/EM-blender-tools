@@ -20,7 +20,7 @@ packaging==25.0
 # (georef_manager/crs_check.py). Blender 5.2 carried one, 5.3 does not.
 # certifi comes with it (pip download without --no-deps in the CI).
 pyproj>=3.6.1,<3.9
-s3dgraphy==1.6.0.dev250
+s3dgraphy==1.6.0.dev253
 # Constraint syntax (PEP 440):
 #   - `.dev26` lower bound EXPLICITLY allows pre-release versions for this
 #     package only (1.6.0.dev26, 1.6.0a1, 1.6.0rc1, 1.6.0, 1.6.1, ...).
