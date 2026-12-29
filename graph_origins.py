@@ -167,6 +167,38 @@ def remembered(path: str) -> Any:
 
 def forget_all() -> None:
     _containers.clear()
+    _arrived_layouts.clear()
+
+
+#: MICRO EMT-L · the arrangement a graph with no file arrived with (a room's
+#: document), by graph id: nobody draws it here, a copy of the graph keeps it
+_arrived_layouts: Dict[str, Dict[str, Any]] = {}
+
+
+def remember_layout(graph_id: str, layout: Any) -> None:
+    """Keep the layout ``graph_id`` arrived with; none forgets the former."""
+    if isinstance(layout, dict) and layout:
+        _arrived_layouts[str(graph_id)] = layout
+    else:
+        _arrived_layouts.pop(str(graph_id), None)
+
+
+def _as_the_file(base: Any, graphs: Dict[str, Any], active: Optional[str]) -> Any:
+    """The container of ``graphs`` with EVERYTHING ELSE ``base`` holds: header,
+    layouts (positions, layout groups), shelf, corpus, periodizations, version,
+    colour schemes, vocabularies, and what nobody here knows. MICRO EMT-L: the
+    fields used to be listed one by one, and each one s3Dgraphy added was lost
+    at the next save."""
+    import dataclasses
+
+    from s3dgraphy.container import Container
+
+    base = base if base is not None else Container()
+    layouts = {k: v for k, v in _arrived_layouts.items() if k in graphs}
+    layouts.update((k, v) for k, v in base.layouts.items() if k in graphs)
+    return dataclasses.replace(base, graphs=graphs, active_graph_id=active,
+                               header=dict(base.header), layout=dict(base.layout),
+                               layouts=layouts)
 
 
 def peek_graph_ids(path: str) -> List[str]:
@@ -333,8 +365,7 @@ def save_file(path: str, graph_ids: Iterable[str],
     file). The remembered container is updated, so the next save continues the
     file's version chain.
     """
-    from s3dgraphy.container import (Container, load_container_file,
-                                     save_container_file)
+    from s3dgraphy.container import load_container_file, save_container_file
 
     full = _norm_path(path)
     if base is None:
@@ -367,21 +398,8 @@ def save_file(path: str, graph_ids: Iterable[str],
 
     active = active_graph_id if active_graph_id in graphs else (
         getattr(base, "active_graph_id", None) if base is not None else None)
-    container = Container(
-        graphs=graphs,
-        shelf=getattr(base, "shelf", None),
-        corpus=getattr(base, "corpus", None),
-        active_graph_id=active if active in graphs else next(iter(graphs), None),
-        header=dict(getattr(base, "header", {}) or {}),
-        layout=dict(getattr(base, "layout", {}) or {}),
-        layouts={k: v for k, v in (getattr(base, "layouts", {}) or {}).items()
-                 if k in graphs},
-        version=getattr(base, "version", None),
-    )
-    # the shared measures of time travel with the file too (they were dropped
-    # here: a container's periodizations did not survive a save from Blender)
-    if getattr(base, "periodizations", None) is not None:
-        container.periodizations = base.periodizations
+    container = _as_the_file(
+        base, graphs, active if active in graphs else next(iter(graphs), None))
     result.shelf = container.shelf is not None
     result.corpus = container.corpus is not None
     result.backup = _safety_copy(full) or ""
@@ -415,7 +433,6 @@ def file_view(path: str, graph_ids: Iterable[str],
               live: Callable[[str], Any]) -> Any:
     """The container a save of ``path`` would write, as objects: the scene's
     graph for each id of ``graph_ids`` it has, the remembered one otherwise."""
-    from s3dgraphy.container import Container
     full = _norm_path(path)
     base = _base_of(full)
     wanted = [g for g in graph_ids if g]
@@ -426,19 +443,7 @@ def file_view(path: str, graph_ids: Iterable[str],
     for gid in wanted:
         if gid not in graphs and live(gid) is not None:
             graphs[gid] = live(gid)
-    view = Container(
-        graphs=graphs,
-        shelf=getattr(base, "shelf", None),
-        corpus=getattr(base, "corpus", None),
-        active_graph_id=getattr(base, "active_graph_id", None),
-        header=dict(getattr(base, "header", {}) or {}),
-        layout=dict(getattr(base, "layout", {}) or {}),
-        layouts=dict(getattr(base, "layouts", {}) or {}),
-        version=getattr(base, "version", None),
-    )
-    if getattr(base, "periodizations", None) is not None:
-        view.periodizations = base.periodizations
-    return view
+    return _as_the_file(base, graphs, getattr(base, "active_graph_id", None))
 
 
 def removal_api():

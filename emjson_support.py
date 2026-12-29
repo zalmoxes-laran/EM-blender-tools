@@ -116,19 +116,30 @@ def export_container_to_emjson(output_path: str, *, active_graph_id=None) -> str
     return written
 
 
-def merge_container_from_emjson(filepath: str):
+def merge_container_from_emjson(filepath: str, *, move_data: bool = True):
     """Take another project's graphs into the loaded one — add + merge-by-UUID.
+
+    ``move_data=False`` reads the document AS IT IS (MICRO EMT-L): a room's
+    document is what the room holds, and what goes back to it is a delta on
+    its nodes. The room converts its own older data, not each who enters. A
+    file (the default) is converted, as every file opened from the disk.
 
     Returns ``(report, warnings)``. DECLARED LIMIT: additive, not conflict
     resolution; `report.merged_nodes` is exactly the set where a divergent edit
     could have been overwritten, and it is the number to look at before trusting
     the result.
     """
-    from s3dgraphy.api import load_container_file, merge_containers
-    from s3dgraphy.container import Container, is_shelf_member
+    import json
+    import os
+
+    from s3dgraphy.api import merge_containers
+    from s3dgraphy.container import Container, is_shelf_member, parse_container
     from s3dgraphy.multigraph.multigraph import multi_graph_manager
 
-    incoming, warnings = load_container_file(filepath)
+    with open(filepath, encoding="utf-8") as fh:
+        doc = json.load(fh)
+    incoming, warnings = parse_container(
+        doc, project_root=os.path.dirname(os.path.abspath(filepath)), move_data=move_data)
     graphs, shelf = {}, None
     for graph_id, graph in multi_graph_manager.graphs.items():
         if is_shelf_member(graph):
@@ -143,6 +154,10 @@ def merge_container_from_emjson(filepath: str):
         multi_graph_manager.graphs[graph_id] = graph
     if current.shelf is not None:
         multi_graph_manager.graphs[current.shelf.graph_id] = current.shelf
+    # the arrangement they came with: not drawn here, kept for a copy on disk
+    from .graph_origins import remember_layout
+    for graph_id in incoming.graphs:
+        remember_layout(graph_id, incoming.layouts.get(graph_id))
     return report, warnings
 
 

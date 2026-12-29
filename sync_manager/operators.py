@@ -462,7 +462,9 @@ def _node_from_payload(payload: dict):
     except Exception as exc:  # noqa: BLE001
         print(f"[sync] node instantiate failed: {exc}")
         return None
-    if node is not None and "description" in payload:
+    # a property's description is read with its value (the reason beside it, or
+    # an old copy of it): written again alone, a bare number would become the value
+    if node is not None and "description" in payload and node.node_type != "property":
         try:
             node.description = payload["description"]
         except Exception:
@@ -1989,7 +1991,8 @@ def _adopt_snapshot(doc: dict, context) -> str:
             _json.dump(doc, handle, ensure_ascii=False)
             path = handle.name
         from ..emjson_support import merge_container_from_emjson
-        report, warnings = merge_container_from_emjson(path)
+        # as the room holds it: older data in node.data is the room's to convert
+        report, warnings = merge_container_from_emjson(path, move_data=False)
         # `merged_nodes` is a COUNT in the library we run against (measured:
         # s3dgraphy 1.6.0.dev14 returns 14, an int) and was a list of ids in
         # earlier ones. `len()` on the int raised inside this try, so the whole
