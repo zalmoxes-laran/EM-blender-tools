@@ -1027,13 +1027,16 @@ def NFR_USA_005():
     item = next(i for i in EM.em_properties_list if i.name == "height")
     pd = [l for l in labels if l in ("height", item.description)]
     pd_desc = (item.description, [l for l in labels if "height" in l.lower()][:4])
-    # s3dgraphy: a PropertyNode's description IS its value (MICRO valore-proprietà);
-    # the graph says '3.2' for height, and the panel must show what the graph says
+    # s3dgraphy: a PropertyNode has its value and, when a person wrote one, a
+    # text of its own beside it (own_text): the panel shows both (MICRO EMT-L)
     node = next(n for n in get_graph().nodes if n.name == "height")
-    ok_pd = len(pd) == 2 and item.description == node.description
+    value, reason = str(node.value), node.own_text()
+    ok_pd = len(pd) == 2 and value == "3.2" and item.description == (
+        f"{value} — {reason}" if reason else value)
     return R("PASSA" if ok_us and ok_pd else ("PARZIALE" if ok_us or ok_pd else "NON PASSA"), "L",
              f"US/USV detail shows the graph description={ok_us}; Paradata (property height): shown {pd[:4]}, "
-             f"list description and labels {pd_desc}")
+             f"list description and labels {pd_desc}; "
+             f"graph: value {node.value!r}, description {node.description!r}, reason {reason!r}")
 
 
 # ── Paradata Manager ────────────────────────────────────────────────────────
