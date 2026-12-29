@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed — s3dgraphy 1.6.0.dev253 (MICRO EMT-L, 29 December 2026)
+- The library is pinned to 1.6.0.dev253; the datamodel fingerprint is taken from the wheel on PyPI.
+- A file opened from the disk whose nodes keep authors, dates, notes or tools in their `data` is moved to the new form by the library when it is read (author nodes, properties, `software`), and is written in the new form at the next save. Unknown keys stay where they are. The document of a room is read as the room holds it: the room converts its own data.
+- What EM Tools writes follows: authors and date of the study (HDT-O panel) are AuthorNodes and a property; the date of a document made with «Create document» is a property. Both forms are read. Several authors are shown as «A; B».
+- The row of a property shows its value and, when a person wrote one, the reason beside it: «3.2 — The height of USV100».
+
+### Fixed — MICRO EMT-L
+- Saving a file from Blender keeps everything the file holds: presentation, vocabularies, sections this version does not know. They were dropped when not listed one by one.
+- «Save as» of a graph that came from a room keeps its arrangement (positions and layout groups) as it was at the entry; only the groups were left.
+- A property arriving from a room with an old number in its description no longer takes that number as its value.
+- A property whose value is a number or a list no longer stops the filling of the lists.
+
+### Tests — MICRO EMT-L
+- `blender_regression_layout_groups.py` (LG1–LG8) and `blender_regression_data_to_nodes.py` (DN1–DN9; DN9 with a real file, `EMT_L_REAL`), in Blender 5.2 and 5.3; `test_data_to_nodes.py`, without Blender.
+- `blender_regression_baseline_srs.py`: NFR-USA-005 expects the value and its reason.
+
 ### Changed — The tileset preview without the geoid grid (MICRO EMT-K, 28 December 2026)
 - Without the EGM2008 grid (`us_nga_egm08_25.tif`) on this computer, a tileset whose heights must be converted is no longer refused: its preview arrives with the heights of the file and says so. «Height uncertain: ellipsoidal heights not converted to orthometric (EGM2008 grid not found on this computer). It can be tens of metres off (about 44 m at Templu Mare).» is on its card in Files, in its properties (`em_height_uncertain`, `em_height_warning`), in the Log and in the report of Sync; its row in Files ends with «height uncertain».
 - When the grid is there, the next Sync, «More detail here» or «Less detail» moves an uncertain preview to the right height and removes the warning, downloading nothing for the correction. The previews not marked uncertain are not touched.
